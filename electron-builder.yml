@@ -1,0 +1,29 @@
+appId: com.videobox.app
+productName: VideoBox
+copyright: Copyright © 2026 VideoBox Contributors
+directories:
+  output: dist
+  buildResources: build
+files:
+  - dist/**/*
+  - package.json
+  - "!**/*.map"
+asar: true
+asarUnpack:
+  - "node_modules/better-sqlite3/**"
+extraResources:
+  - from: yt_bridge
+    to: yt_bridge
+    filter:
+      - "**/*"
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+nsis:
+  oneClick: true
+  perMachine: false
+  artifactName: "${productName} Setup ${version}.${ext}"
+  deleteAppDataOnUninstall: false
+npmRebuild: false

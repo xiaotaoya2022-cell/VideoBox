@@ -1,0 +1,31 @@
+import type { DownloadTaskRow, ParseTaskRow } from '../shared/types';
+
+export interface VideoBoxApi {
+  parse(url: string): Promise<{ task: ParseTaskRow; result?: ParseResult; error?: string }>;
+  listDownloads(): Promise<DownloadTaskRow[]>;
+  createDownload(args: {
+    parseTaskId: string;
+    variantIndex: number;
+    masterId?: string;
+  }): Promise<DownloadTaskRow | { error: string }>;
+  pause(id: string): Promise<boolean>;
+  resume(id: string): Promise<boolean>;
+  cancel(id: string): Promise<boolean>;
+  removeTask(id: string): Promise<boolean>;
+  clearFinished(): Promise<number>;
+  getSettings(): Promise<AppSettings>;
+  setSettings(patch: Partial<AppSettings>): Promise<AppSettings>;
+  chooseDirectory(): Promise<string | null>;
+  openPath(p: string): Promise<{ ok: boolean; error?: string }>;
+  showInFolder(p: string): Promise<{ ok: boolean; error?: string }>;
+  onTaskUpdate(cb: (row: DownloadTaskRow) => void): () => void;
+  onParseUpdate(cb: (row: ParseTaskRow) => void): () => void;
+}
+
+declare global {
+  interface Window {
+    videobox: VideoBoxApi;
+  }
+}
+
+export {};

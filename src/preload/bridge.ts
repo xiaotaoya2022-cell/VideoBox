@@ -1,0 +1,60 @@
+/**
+ * contextBridge 白名单 API（不透传 node 能力）。
+ */
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import type {
+  AppSettings,
+  DownloadTaskRow,
+  ParseResult,
+  ParseTaskRow
+} from '../shared/types';
+
+export interface VideoBoxApi {
+  parse(url: string): Promise<{ task: ParseTaskRow; result?: ParseResult; error?: string }>;
+  listDownloads(): Promise<DownloadTaskRow[]>;
+  createDownload(args: {
+    parseTaskId: string;
+    variantIndex: number;
+    masterId?: string;
+  }): Promise<DownloadTaskRow | { error: string }>;
+  pause(id: string): Promise<boolean>;
+  resume(id: string): Promise<boolean>;
+  cancel(id: string): Promise<boolean>;
+  removeTask(id: string): Promise<boolean>;
+  clearFinished(): Promise<number>;
+  getSettings(): Promise<AppSettings>;
+  setSettings(patch: Partial<AppSettings>): Promise<AppSettings>;
+  chooseDirectory(): Promise<string | null>;
+  openPath(p: string): Promise<{ ok: boolean; error?: string }>;
+  showInFolder(p: string): Promise<{ ok: boolean; error?: string }>;
+  onTaskUpdate(cb: (row: DownloadTaskRow) => void): () => void;
+  onParseUpdate(cb: (row: ParseTaskRow) => void): () => void;
+}
+
+const api: VideoBoxApi = {
+  parse: (url) => ipcRenderer.invoke('parser:parse', { url }),
+  listDownloads: () => ipcRenderer.invoke('download:list'),
+  createDownload: (args) => ipcRenderer.invoke('download:create', args),
+  pause: (id) => ipcRenderer.invoke('download:pause', { id }),
+  resume: (id) => ipcRenderer.invoke('download:resume', { id }),
+  cancel: (id) => ipcRenderer.invoke('download:cancel', { id }),
+  removeTask: (id) => ipcRenderer.invoke('download:remove', { id }),
+  clearFinished: () => ipcRenderer.invoke('download:clearFinished'),
+  getSettings: () => ipcRenderer.invoke('settings:get'),
+  setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
+  chooseDirectory: () => ipcRenderer.invoke('settings:chooseDirectory'),
+  openPath: (p) => ipcRenderer.invoke('app:openPath', { p }),
+  showInFolder: (p) => ipcRenderer.invoke('app:showInFolder', { p }),
+  onTaskUpdate: (cb) => {
+    const handler = (_e: IpcRendererEvent, row: DownloadTaskRow) => cb(row);
+    ipcRenderer.on('task:update', handler);
+    return () => ipcRenderer.removeListener('task:update', handler);
+  },
+  onParseUpdate: (cb) => {
+    const handler = (_e: IpcRendererEvent, row: ParseTaskRow) => cb(row);
+    ipcRenderer.on('parse:update', handler);
+    return () => ipcRenderer.removeListener('parse:update', handler);
+  }
+};
+
+contextBridge.exposeInMainWorld('videobox', api);

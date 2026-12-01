@@ -1,0 +1,11 @@
+node_modules/
+dist/
+out/
+release/
+.v2c/
+.video_agent/
+.mimosa/
+.venv-ytdlp/
+.parse-service/
+*.log
+.DS_Store

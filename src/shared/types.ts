@@ -1,0 +1,107 @@
+// 前后端共享类型（IPC 与任务模型）。保持纯净：不得 import electron/node 专有模块。
+
+export type EngineId = 'ytdlp' | 'douyinApi' | 'direct' | 'm3u8';
+
+export interface Variant {
+  /** hd | sd | audio | cover | p1080 ... 按画质降序 */
+  quality: string;
+  /** 已过 SSRF 校验的公网直链（解析时校验） */
+  url: string;
+  ext: string;
+  sizeBytes?: number;
+  /** Referer/UA 等防盗链头 */
+  headers?: Record<string, string>;
+  engine: EngineId;
+  /** 音视频分轨需 ffmpeg 合并（下载时由 yt-dlp/ffmpeg 自动处理） */
+  needMerge?: boolean;
+  /** 该画质对应的格式选择器（ytdlp 引擎专用） */
+  formatSelector?: string;
+}
+
+export interface ParseResult {
+  platform: string; // douyin|bilibili|xhs|youtube|...
+  canonicalUrl: string;
+  title: string;
+  coverUrl?: string;
+  durationSec?: number;
+  uploader?: string;
+  videoId?: string;
+  variants: Variant[];
+}
+
+export type ParseTaskStatus = 'pending' | 'parsing' | 'done' | 'failed';
+export type DownloadTaskStatus =
+  | 'pending'
+  | 'downloading'
+  | 'paused'
+  | 'done'
+  | 'failed'
+  | 'canceled';
+
+export interface ParseTaskRow {
+  id: string;
+  batchId: string | null;
+  sourceUrl: string;
+  platform: string | null;
+  status: ParseTaskStatus;
+  resultJson: string | null;
+  error: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface DownloadTaskRow {
+  id: string;
+  masterId: string | null;
+  parseTaskId: string | null;
+  engine: string;
+  variantQuality: string;
+  variantUrl: string;
+  title: string;
+  savePath: string;
+  fileType: string; // video|audio|image|cover|subtitle
+  status: DownloadTaskStatus;
+  progress: number; // 0-100
+  downloadedBytes: number;
+  totalBytes: number;
+  speed: number; // bytes/s
+  eta: number; // seconds
+  error: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface AppSettings {
+  downloadDir: string;
+  tempDir: string;
+  maxDownloadQueue: number;
+  chunkConcurrency: number;
+  namingTemplate: string;
+  proxyMode: 'system' | 'manual';
+  proxyUrl: string;
+  parseServiceUrl: string;
+  parseServiceToken: string;
+  uiLang: string;
+  cookies: Record<string, string>; // domain -> cookie string（M2 起 UI 可编辑）
+}
+
+export const DEFAULT_NAMING_TEMPLATE = '{platform}/{user_name}-{content}.{ext}';
+
+export const IPC = {
+  parserParse: 'parser:parse',
+  parserHistory: 'parser:history',
+  downloadCreate: 'download:create',
+  downloadList: 'download:list',
+  downloadPause: 'download:pause',
+  downloadResume: 'download:resume',
+  downloadCancel: 'download:cancel',
+  downloadRemove: 'download:remove',
+  downloadClearFinished: 'download:clearFinished',
+  settingsGet: 'settings:get',
+  settingsSet: 'settings:set',
+  settingsChooseDir: 'settings:chooseDirectory',
+  appOpenPath: 'app:openPath',
+  appShowInFolder: 'app:showInFolder',
+  taskUpdate: 'task:update',
+  parseUpdate: 'parse:update'
+} as const;
