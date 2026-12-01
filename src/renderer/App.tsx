@@ -3,6 +3,7 @@ import { Layout, Menu, Typography, message } from 'antd';
 import {
   DownloadOutlined,
   HomeOutlined,
+  RobotOutlined,
   ScissorOutlined,
   SettingOutlined,
   UnorderedListOutlined
@@ -11,10 +12,11 @@ import HomePage from './pages/Home';
 import TasksPage from './pages/Tasks';
 import SettingsPage from './pages/Settings';
 import MediaPage from './pages/Media';
+import AiPage from './pages/Ai';
 
 const { Sider, Content } = Layout;
 
-type PageKey = 'home' | 'tasks' | 'media' | 'settings';
+type PageKey = 'home' | 'tasks' | 'media' | 'ai' | 'settings';
 
 export default function App() {
   const [page, setPage] = useState<PageKey>('home');
@@ -35,6 +37,7 @@ export default function App() {
       { key: 'home', icon: <HomeOutlined />, label: '解析下载' },
       { key: 'tasks', icon: <UnorderedListOutlined />, label: '任务列表' },
       { key: 'media', icon: <ScissorOutlined />, label: '媒体处理' },
+      { key: 'ai', icon: <RobotOutlined />, label: '转写/AI' },
       { key: 'settings', icon: <SettingOutlined />, label: '设置' }
     ],
     []
@@ -73,6 +76,7 @@ export default function App() {
         {page === 'home' && <HomePage />}
         {page === 'tasks' && <TasksPage />}
         {page === 'media' && <MediaPage />}
+        {page === 'ai' && <AiPage />}
         {page === 'settings' && <SettingsPage />}
       </Content>
     </Layout>

@@ -86,6 +86,14 @@ export interface AppSettings {
   parseServiceToken: string;
   uiLang: string;
   cookies: Record<string, string>; // domain -> cookie string（M2 起 UI 可编辑）
+  // M6：AI/转写（全部用户自配 Key，费用用户承担）
+  whisperModel: string; // base|small|medium
+  asrCloudBaseUrl: string;
+  asrCloudApiKey: string;
+  asrCloudModel: string;
+  llmBaseUrl: string;
+  llmApiKey: string;
+  llmModel: string;
 }
 
 export const DEFAULT_NAMING_TEMPLATE = '{platform}/{user_name}-{content}.{ext}';
@@ -119,7 +127,10 @@ export const IPC = {
   mediaCancel: 'media:cancel',
   mediaChooseInput: 'media:chooseInput',
   mediaProbe: 'media:probe',
-  mediaUpdate: 'media:update'
+  mediaUpdate: 'media:update',
+  subtitleDanmaku: 'subtitle:danmaku',
+  transcribeRun: 'transcribe:run',
+  aiChat: 'ai:chat'
 } as const;
 
 export type MediaOpName =
@@ -152,4 +163,11 @@ export interface MediaJobView {
   progress: number;
   error?: string;
   createdAt: number;
+}
+
+export interface TranscribeResult {
+  text: string;
+  segments: Array<{ start: number; end: number; text: string }>;
+  provider: 'local' | 'cloud';
+  language?: string;
 }

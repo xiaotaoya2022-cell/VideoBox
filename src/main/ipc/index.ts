@@ -11,6 +11,8 @@ import { listParseTasks } from '../services/db';
 import { parseNetscape, aggregateByDomain, renderNetscape } from '../services/cookies';
 import { bridgeToken, recentSniffed } from '../services/bridge';
 import { submitMediaJob, listMediaJobs, cancelMediaJob, type MediaParams } from '../services/media';
+import type { TranscribeResult } from '../services/transcribe';
+import type { ChatMessage } from '../services/llm';
 import { IPC } from '../../shared/types';
 
 function registerParserIpc(): void {
@@ -213,6 +215,72 @@ function registerMediaIpc(): void {
   });
 }
 
+function registerSubtitleIpc(): void {
+  ipcMain.handle(IPC.subtitleDanmaku, async (_e, payload: unknown) => {
+    const { url } = z.object({ url: z.string().min(8) }).parse(payload);
+    const { bvidFromUrl, downloadDanmaku } = await import('../services/danmaku');
+    const bvid = bvidFromUrl(url);
+    if (!bvid) return { error: 'URL 中未找到 BV 号' };
+    const s = getSettings();
+    const outDir = path.join(s.downloadDir, 'subtitles');
+    const result = await downloadDanmaku(bvid, path.join(outDir, bvid));
+    return result;
+  });
+}
+
+function registerAiIpc(): void {
+  const transcribeSchema = z.object({
+    file: z.string().min(1),
+    provider: z.enum(['local', 'cloud', 'auto']).default('auto'),
+    language: z.string().max(10).optional()
+  });
+  ipcMain.handle(IPC.transcribeRun, async (_e, payload: unknown) => {
+    const req = transcribeSchema.parse(payload);
+    const s = getSettings();
+    const cloudReady = !!s.asrCloudBaseUrl && !!s.asrCloudApiKey && !!s.asrCloudModel;
+    try {
+      if (req.provider === 'cloud') {
+        if (!cloudReady) return { error: '云转写未配置（设置页填接口地址/Key/模型）' };
+        const { transcribeCloud } = await import('../services/transcribe');
+        return await transcribeCloud(req.file, {
+          baseUrl: s.asrCloudBaseUrl,
+          apiKey: s.asrCloudApiKey,
+          model: s.asrCloudModel,
+          language: req.language
+        });
+      }
+      const { transcribeLocal } = await import('../services/transcribe');
+      return await transcribeLocal(req.file, { language: req.language });
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) };
+    }
+  });
+  const chatSchema = z.object({
+    messages: z
+      .array(
+        z.object({
+          role: z.enum(['system', 'user', 'assistant']),
+          content: z.string().min(1).max(32000)
+        })
+      )
+      .min(1)
+      .max(24)
+  });
+  ipcMain.handle(IPC.aiChat, async (_e, payload: unknown) => {
+    const { messages } = chatSchema.parse(payload);
+    try {
+      const llm = await import('../services/llm');
+      const text =
+        messages.length === 2 && messages[0].role === 'system'
+          ? await llm.summarizeTranscript(messages[1].content)
+          : await llm.chatAbout(messages);
+      return { text };
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) };
+    }
+  });
+}
+
 function registerAppIpc(): void {
   ipcMain.handle(IPC.appOpenPath, (_e, payload: unknown) => {
     const { p } = z.object({ p: z.string().min(1) }).parse(payload);
@@ -241,5 +309,7 @@ export function registerIpc(): void {
   registerSettingsIpc();
   registerBridgeIpc();
   registerMediaIpc();
+  registerSubtitleIpc();
+  registerAiIpc();
   registerAppIpc();
 }

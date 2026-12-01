@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { App as AntApp, Button, Card, Checkbox, Form, Input, InputNumber, Popconfirm, Radio, Space, Typography } from 'antd';
+import { App as AntApp, Button, Card, Checkbox, Form, Input, InputNumber, Popconfirm, Radio, Select, Space, Typography } from 'antd';
 import { FolderOpenOutlined } from '@ant-design/icons';
 import type { AppSettings } from '../../shared/types';
 
@@ -141,7 +141,7 @@ export default function SettingsPage() {
                       await navigator.clipboard.writeText(info.token);
                       message.success('桥接令牌已复制');
                     } catch {
-                      message.info(`令牌：${info.token}`);
+                      message.info('令牌：' + info.token);
                     }
                   }}
                 >
@@ -152,6 +152,42 @@ export default function SettingsPage() {
                 </Typography.Text>
               </Space>
             </Form.Item>
+            <Card type="inner" title="转写与 AI（用户自配 Key，费用由你的云账户承担）" size="small">
+              <Space size={24} wrap>
+                <Form.Item label="whisper 模型" name="whisperModel" tooltip="base 较快 / small 更准；首次使用自动下载">
+                  <Select
+                    style={{ width: 110 }}
+                    options={[
+                      { value: 'base', label: 'base' },
+                      { value: 'small', label: 'small' },
+                      { value: 'medium', label: 'medium' }
+                    ]}
+                  />
+                </Form.Item>
+              </Space>
+              <Form.Item label="云转写接口地址" name="asrCloudBaseUrl" tooltip="OpenAI 兼容 /v1 地址，如 https://api.siliconflow.cn/v1">
+                <Input placeholder="https://…/v1" />
+              </Form.Item>
+              <Space size={24} wrap>
+                <Form.Item label="云转写 Key" name="asrCloudApiKey">
+                  <Input.Password placeholder="sk-…" />
+                </Form.Item>
+                <Form.Item label="转写模型" name="asrCloudModel">
+                  <Input placeholder="SenseVoiceSmall / whisper-large-v3" style={{ width: 220 }} />
+                </Form.Item>
+              </Space>
+              <Form.Item label="LLM 接口地址" name="llmBaseUrl" tooltip="OpenAI 兼容地址（总结/问答/翻译）">
+                <Input placeholder="https://…/v1" />
+              </Form.Item>
+              <Space size={24} wrap>
+                <Form.Item label="LLM Key" name="llmApiKey">
+                  <Input.Password placeholder="sk-…" />
+                </Form.Item>
+                <Form.Item label="LLM 模型" name="llmModel">
+                  <Input placeholder="qwen-plus / gpt-4o-mini 等" style={{ width: 220 }} />
+                </Form.Item>
+              </Space>
+            </Card>
             <Space>
               <Button type="primary" loading={saving} onClick={() => void onSave()}>
                 保存设置

@@ -204,6 +204,17 @@ export default function HomePage() {
                     >
                       下载全部画质
                     </Button>
+                    {entry.result.platform === 'bilibili' && (
+                      <Button
+                        onClick={async () => {
+                          const r = await window.videobox.danmaku(entry.result.canonicalUrl || input);
+                          if (r.error) messageApi.error(r.error);
+                          else messageApi.success(`弹幕已保存 ${r.count} 条 → ${r.srtPath}`);
+                        }}
+                      >
+                        下载弹幕(SRT)
+                      </Button>
+                    )}
                   </Space>
                 </div>
               </div>

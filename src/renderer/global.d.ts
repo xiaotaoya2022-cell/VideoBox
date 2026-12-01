@@ -52,6 +52,13 @@ export interface VideoBoxApi {
     hasAudio: boolean;
   }>;
   onMediaUpdate(cb: (job: unknown) => void): () => void;
+  danmaku(url: string): Promise<{ srtPath?: string; count?: number; error?: string }>;
+  transcribe(req: {
+    file: string;
+    provider?: 'local' | 'cloud' | 'auto';
+    language?: string;
+  }): Promise<{ text?: string; segments?: Array<{ start: number; end: number; text: string }>; provider?: string; language?: string; error?: string }>;
+  aiChat(messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>): Promise<{ text?: string; error?: string }>;
 }
 
 declare global {

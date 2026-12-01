@@ -6,7 +6,8 @@ import type {
   AppSettings,
   DownloadTaskRow,
   ParseResult,
-  ParseTaskRow
+  ParseTaskRow,
+  TranscribeResult
 } from '../shared/types';
 
 export interface VideoBoxApi {
@@ -61,6 +62,13 @@ export interface VideoBoxApi {
     hasAudio: boolean;
   }>;
   onMediaUpdate(cb: (job: unknown) => void): () => void;
+  danmaku(url: string): Promise<{ srtPath?: string; count?: number; error?: string }>;
+  transcribe(req: {
+    file: string;
+    provider?: 'local' | 'cloud' | 'auto';
+    language?: string;
+  }): Promise<(TranscribeResult & { error?: never }) | { error: string }>;
+  aiChat(messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>): Promise<{ text?: string; error?: string }>;
 }
 
 const api: VideoBoxApi = {
@@ -108,7 +116,10 @@ const api: VideoBoxApi = {
     const handler = (_e: IpcRendererEvent, job: unknown) => cb(job);
     ipcRenderer.on('media:update', handler);
     return () => ipcRenderer.removeListener('media:update', handler);
-  }
+  },
+  danmaku: (url) => ipcRenderer.invoke('subtitle:danmaku', { url }),
+  transcribe: (req) => ipcRenderer.invoke('transcribe:run', req),
+  aiChat: (messages) => ipcRenderer.invoke('ai:chat', { messages })
 };
 
 contextBridge.exposeInMainWorld('videobox', api);

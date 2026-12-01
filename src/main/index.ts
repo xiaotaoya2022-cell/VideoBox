@@ -57,6 +57,14 @@ if (!gotLock) {
     if (process.env.VIDEOBOX_E2E_MEDIA === '1') {
       void runMediaE2E();
     }
+    // M6 E2E：本地转写（faster-whisper）
+    if (process.env.VIDEOBOX_E2E_ASR === '1') {
+      void runAsrE2E();
+    }
+    // M6 E2E：LLM 链路（配合本地 mock：node scripts/llm-mock-for-e2e.js <port>）
+    if (process.env.VIDEOBOX_E2E_LLM) {
+      void runLlmE2E();
+    }
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -158,7 +166,64 @@ function timeout(fn: () => void, ms: number): void {
   setTimeout(fn, ms);
 }
 
-/** M5 E2E：ffmpeg lavfi 自产样例 → trim 作业 → 校验产物（无外部输入路径） */
+/** M6 E2E：LLM 链路（summarize → 校验 mock 返回内容） */
+async function runLlmE2E(): Promise<void> {
+  const fs = require('fs') as typeof import('fs');
+  const result: Record<string, unknown> = { startedAt: new Date().toISOString() };
+  let ok = false;
+  try {
+    const llm = require('./services/llm') as typeof import('./services/llm');
+    const text = await llm.summarizeTranscript('这是一个测试转写文本，包含一句关键内容：VideoBox 支持多平台视频下载。');
+    result.reply = text.slice(0, 120);
+    ok = typeof text === 'string' && text.includes('MOCK_SUMMARY');
+  } catch (e) {
+    result.fatal = e instanceof Error ? e.message : String(e);
+  }
+  result.ok = ok;
+  const outFile = path.join(os.tmpdir(), 'videobox-llm-e2e-result.json');
+  try {
+    fs.writeFileSync(outFile, JSON.stringify(result, null, 2), 'utf-8');
+  } catch {
+    // ignore
+  }
+  console.log('[llm-e2e] ' + JSON.stringify(result));
+  app.exit(ok ? 0 : 1);
+}
+
+/** M6 E2E：本地转写固定样例（下载目录内 TTS 生成的 wav），校验转写文本 */
+async function runAsrE2E(): Promise<void> {
+  const fs = require('fs') as typeof import('fs');
+  const downloadDir = path.resolve(require('./services/settings').getSettings().downloadDir);
+  const sample = path.join(downloadDir, 'media', 'tts-sample.wav');
+  const result: Record<string, unknown> = { sample, startedAt: new Date().toISOString() };
+  let ok = false;
+  try {
+    if (!fs.existsSync(sample)) throw new Error('样例不存在：' + sample);
+    const { transcribeLocal } = require('./services/transcribe') as typeof import('./services/transcribe');
+    const r = await transcribeLocal(sample, { language: 'zh' }, (pct) => {
+      process.stdout.write('[asr-e2e] progress ' + pct + '%\n');
+    });
+    result.text = r.text;
+    result.provider = r.provider;
+    result.segments = r.segments.length;
+    // 关键词模糊校验（TTS 发音清晰，base 模型应能命中）
+    const keywords = ['VideoBox', '视频', '转写'];
+    const hit = keywords.filter((k) => (r.text ?? '').includes(k));
+    result.keywordHits = hit;
+    ok = hit.length >= 2;
+  } catch (e) {
+    result.fatal = e instanceof Error ? e.message : String(e);
+  }
+  result.ok = ok;
+  const outFile = path.join(os.tmpdir(), 'videobox-asr-e2e-result.json');
+  try {
+    fs.writeFileSync(outFile, JSON.stringify(result, null, 2), 'utf-8');
+  } catch {
+    // ignore
+  }
+  console.log('[asr-e2e] ' + JSON.stringify(result));
+  app.exit(ok ? 0 : 1);
+}
 async function runMediaE2E(): Promise<void> {
   const fs = require('fs') as typeof import('fs');
   const { submitMediaJob, listMediaJobs, generateTestSample } = require('./services/media') as typeof import('./services/media');

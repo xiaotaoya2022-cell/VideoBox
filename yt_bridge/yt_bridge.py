@@ -220,6 +220,37 @@ def cmd_download(args):
         return 1
 
 
+def cmd_subtitles(args):
+    try:
+        import yt_dlp
+    except ImportError:
+        fail("ytdlp_missing", "yt-dlp 未安装，请运行 scripts/setup-ytdlp.sh")
+        return 2
+    opts = build_ydl_opts(args)
+    opts["skip_download"] = True
+    opts["writesubtitles"] = True
+    if getattr(args, "auto", False):
+        opts["writeautomaticsub"] = True
+    opts["subtitleslangs"] = [s.strip() for s in (args.langs or "all").split(",") if s.strip()]
+    opts["subtitlesformat"] = "srt/vtt/best"
+    opts["outtmpl"] = args.output + ".%(ext)s"
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(args.url, download=True)
+            base = ydl.prepare_filename(info)
+            base_noext = base.rsplit(".", 1)[0]
+            langs = sorted(set(info.get("subtitles") or {}) | set(info.get("automatic_captions") or {}))
+    except Exception as e:  # noqa: BLE001
+        fail("subtitle_failed", "%s: %s" % (type(e).__name__, str(e)[:500]))
+        return 1
+    import glob
+
+    pattern = base_noext + ".*"
+    files = [f for f in glob.glob(pattern) if f.lower().endswith((".srt", ".vtt", ".ass", ".ssa", ".ttml"))]
+    emit({"event": "done", "filepath": base_noext, "files": files, "availableLangs": langs[:80]})
+    return 0
+
+
 def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -253,6 +284,15 @@ def main():
     pd.add_argument("--cookies")
     pd.add_argument("--proxy")
     pd.set_defaults(func=cmd_download)
+
+    ps = sub.add_parser("subtitles")
+    ps.add_argument("url")
+    ps.add_argument("--output", required=True)
+    ps.add_argument("--langs", default="all")
+    ps.add_argument("--auto", action="store_true")
+    ps.add_argument("--cookies")
+    ps.add_argument("--proxy")
+    ps.set_defaults(func=cmd_subtitles)
 
     args = p.parse_args()
     try:

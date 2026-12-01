@@ -24,7 +24,14 @@ export function defaultSettings(): AppSettings {
     parseServiceUrl: 'http://127.0.0.1:8721',
     parseServiceToken: 'videobox-local',
     uiLang: 'zh-CN',
-    cookies: {}
+    cookies: {},
+    whisperModel: 'base',
+    asrCloudBaseUrl: '',
+    asrCloudApiKey: '',
+    asrCloudModel: '',
+    llmBaseUrl: '',
+    llmApiKey: '',
+    llmModel: ''
   };
 }
 
@@ -53,6 +60,16 @@ export function getSettings(): AppSettings {
   const e2eProxy = process.env.VIDEOBOX_E2E_PROXY;
   if (e2eProxy) {
     return { ...out, proxyMode: 'manual' as const, proxyUrl: e2eProxy };
+  }
+  // E2E 专用钩子：LLM 指向本地 mock（验证 OpenAI 兼容全链路）
+  const e2eLlm = process.env.VIDEOBOX_E2E_LLM;
+  if (e2eLlm) {
+    return {
+      ...out,
+      llmBaseUrl: e2eLlm,
+      llmApiKey: 'e2e-key',
+      llmModel: 'mock-model'
+    };
   }
   return out;
 }
