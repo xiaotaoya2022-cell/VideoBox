@@ -37,6 +37,11 @@ export interface VideoBoxApi {
   showInFolder(p: string): Promise<{ ok: boolean; error?: string }>;
   onTaskUpdate(cb: (row: DownloadTaskRow) => void): () => void;
   onParseUpdate(cb: (row: ParseTaskRow) => void): () => void;
+  bridgeInfo(): Promise<{ token: string; port: number; url: string }>;
+  sniffedList(): Promise<
+    Array<{ url: string; contentType?: string; contentLength?: number; host: string; ts: number }>
+  >;
+  onSniffedUpdate(cb: (list: Array<{ url: string; host: string; ts: number }>) => void): () => void;
 }
 
 const api: VideoBoxApi = {
@@ -66,6 +71,14 @@ const api: VideoBoxApi = {
     const handler = (_e: IpcRendererEvent, row: ParseTaskRow) => cb(row);
     ipcRenderer.on('parse:update', handler);
     return () => ipcRenderer.removeListener('parse:update', handler);
+  },
+  bridgeInfo: () => ipcRenderer.invoke('bridge:info'),
+  sniffedList: () => ipcRenderer.invoke('bridge:sniffedList'),
+  onSniffedUpdate: (cb) => {
+    const handler = (_e: IpcRendererEvent, list: Array<{ url: string; host: string; ts: number }>) =>
+      cb(list);
+    ipcRenderer.on('sniffed:update', handler);
+    return () => ipcRenderer.removeListener('sniffed:update', handler);
   }
 };
 

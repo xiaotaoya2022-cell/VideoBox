@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "VideoBox 助手",
+  "version": "1.0.0",
+  "description": "VideoBox 桌面端伴侣扩展：一键采集站点 Cookie、嗅探页面媒体响应并推送到 VideoBox 桌面应用。",
+  "permissions": ["cookies", "webRequest", "storage", "tabs", "contextMenus"],
+  "host_permissions": ["http://127.0.0.1:8722/*", "http://<all_urls>/*", "https://<all_urls>/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "action": {
+    "default_title": "VideoBox 助手"
+  },
+  "icons": {}
+}

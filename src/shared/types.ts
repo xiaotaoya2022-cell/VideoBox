@@ -110,5 +110,8 @@ export const IPC = {
   appOpenPath: 'app:openPath',
   appShowInFolder: 'app:showInFolder',
   taskUpdate: 'task:update',
-  parseUpdate: 'parse:update'
+  parseUpdate: 'parse:update',
+  sniffedUpdate: 'sniffed:update',
+  bridgeInfo: 'bridge:info',
+  bridgeSniffedList: 'bridge:sniffedList'
 } as const;

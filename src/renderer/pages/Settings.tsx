@@ -132,6 +132,26 @@ export default function SettingsPage() {
                 <Typography.Text type="secondary">已存域名数：{cookieCount}</Typography.Text>
               </Space>
             </Form.Item>
+            <Form.Item label="浏览器扩展（本地桥）" tooltip="扩展加载方法见仓库 extension/README.md">
+              <Space size={8} wrap>
+                <Button
+                  onClick={async () => {
+                    const info = await window.videobox.bridgeInfo();
+                    try {
+                      await navigator.clipboard.writeText(info.token);
+                      message.success('桥接令牌已复制');
+                    } catch {
+                      message.info(`令牌：${info.token}`);
+                    }
+                  }}
+                >
+                  复制桥接令牌
+                </Button>
+                <Typography.Text type="secondary" code>
+                  http://127.0.0.1:8722
+                </Typography.Text>
+              </Space>
+            </Form.Item>
             <Space>
               <Button type="primary" loading={saving} onClick={() => void onSave()}>
                 保存设置

@@ -9,6 +9,7 @@ import { taskManager } from '../services/taskQueue';
 import { getSettings, updateSettings } from '../services/settings';
 import { listParseTasks } from '../services/db';
 import { parseNetscape, aggregateByDomain, renderNetscape } from '../services/cookies';
+import { bridgeToken, recentSniffed } from '../services/bridge';
 import { IPC } from '../../shared/types';
 
 function registerParserIpc(): void {
@@ -125,6 +126,15 @@ function registerSettingsIpc(): void {
   });
 }
 
+function registerBridgeIpc(): void {
+  ipcMain.handle(IPC.bridgeInfo, () => ({
+    token: bridgeToken(),
+    port: 8722,
+    url: 'http://127.0.0.1:8722'
+  }));
+  ipcMain.handle(IPC.bridgeSniffedList, () => recentSniffed());
+}
+
 function registerAppIpc(): void {
   ipcMain.handle(IPC.appOpenPath, (_e, payload: unknown) => {
     const { p } = z.object({ p: z.string().min(1) }).parse(payload);
@@ -151,5 +161,6 @@ export function registerIpc(): void {
   registerParserIpc();
   registerDownloadIpc();
   registerSettingsIpc();
+  registerBridgeIpc();
   registerAppIpc();
 }

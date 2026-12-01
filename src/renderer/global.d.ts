@@ -28,6 +28,11 @@ export interface VideoBoxApi {
   showInFolder(p: string): Promise<{ ok: boolean; error?: string }>;
   onTaskUpdate(cb: (row: DownloadTaskRow) => void): () => void;
   onParseUpdate(cb: (row: ParseTaskRow) => void): () => void;
+  bridgeInfo(): Promise<{ token: string; port: number; url: string }>;
+  sniffedList(): Promise<
+    Array<{ url: string; contentType?: string; contentLength?: number; host: string; ts: number }>
+  >;
+  onSniffedUpdate(cb: (list: Array<{ url: string; host: string; ts: number }>) => void): () => void;
 }
 
 declare global {

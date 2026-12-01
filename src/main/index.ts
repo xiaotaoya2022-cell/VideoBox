@@ -7,6 +7,7 @@ import * as os from 'os';
 import { initDb, closeDb } from './services/db';
 import { registerIpc } from './ipc';
 import { taskManager, attachWindow } from './services/taskQueue';
+import { startBridge, stopBridge, bridgeToken, recentSniffed } from './services/bridge';
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -39,6 +40,10 @@ if (!gotLock) {
     registerIpc();
     createWindow();
     taskManager.recoverOnBoot();
+    // 本地桥（M4）：失败不阻塞主流程（如实记日志）
+    startBridge()
+      .then((port) => console.log('[bridge] listening 127.0.0.1:' + port))
+      .catch((e) => console.error('[bridge] 启动失败:', e));
 
     if (SMOKE) {
       timeout(() => {
@@ -131,12 +136,17 @@ async function runE2E(): Promise<void> {
   }
   result.ok = ok;
   result.elapsedSec = Math.round((Date.now() - startMs) / 1000);
+  result.bridgeToken = bridgeToken(); // 供自动化正向测试本地桥
   try {
     fs.writeFileSync(E2E_RESULT_FILE, JSON.stringify(result, null, 2), 'utf-8');
   } catch {
     console.error('[e2e] 写结果文件失败');
   }
   console.log('[e2e] ' + JSON.stringify(result));
+  // 桥接测试挂钩：VIDEOBOX_BRIDGE_HOLD=1 时保持存活 20s 供外部 curl 正向验证
+  if (process.env.VIDEOBOX_BRIDGE_HOLD === '1') {
+    await new Promise((r) => setTimeout(r, 20000));
+  }
   app.exit(ok ? 0 : 1);
 }
 
@@ -184,6 +194,7 @@ app.on('before-quit', () => {
 
 app.on('window-all-closed', () => {
   taskManager.shutdown();
+  stopBridge();
   closeDb();
   app.quit();
 });
