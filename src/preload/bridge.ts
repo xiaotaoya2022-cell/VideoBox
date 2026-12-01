@@ -42,6 +42,25 @@ export interface VideoBoxApi {
     Array<{ url: string; contentType?: string; contentLength?: number; host: string; ts: number }>
   >;
   onSniffedUpdate(cb: (list: Array<{ url: string; host: string; ts: number }>) => void): () => void;
+  mediaRun(req: {
+    op: string;
+    input: string;
+    audio2?: string;
+    watermarkPath?: string;
+    subtitlePath?: string;
+    params?: Record<string, unknown>;
+  }): Promise<unknown>;
+  mediaList(): Promise<unknown[]>;
+  mediaCancel(id: string): Promise<boolean>;
+  mediaChooseInput(): Promise<string[]>;
+  mediaProbe(file: string): Promise<{
+    durationSec: number;
+    width: number;
+    height: number;
+    hasVideo: boolean;
+    hasAudio: boolean;
+  }>;
+  onMediaUpdate(cb: (job: unknown) => void): () => void;
 }
 
 const api: VideoBoxApi = {
@@ -79,6 +98,16 @@ const api: VideoBoxApi = {
       cb(list);
     ipcRenderer.on('sniffed:update', handler);
     return () => ipcRenderer.removeListener('sniffed:update', handler);
+  },
+  mediaRun: (req) => ipcRenderer.invoke('media:run', req),
+  mediaList: () => ipcRenderer.invoke('media:list'),
+  mediaCancel: (id) => ipcRenderer.invoke('media:cancel', { id }),
+  mediaChooseInput: () => ipcRenderer.invoke('media:chooseInput'),
+  mediaProbe: (file) => ipcRenderer.invoke('media:probe', { file }),
+  onMediaUpdate: (cb) => {
+    const handler = (_e: IpcRendererEvent, job: unknown) => cb(job);
+    ipcRenderer.on('media:update', handler);
+    return () => ipcRenderer.removeListener('media:update', handler);
   }
 };
 

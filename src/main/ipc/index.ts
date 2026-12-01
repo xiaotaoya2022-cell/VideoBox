@@ -10,6 +10,7 @@ import { getSettings, updateSettings } from '../services/settings';
 import { listParseTasks } from '../services/db';
 import { parseNetscape, aggregateByDomain, renderNetscape } from '../services/cookies';
 import { bridgeToken, recentSniffed } from '../services/bridge';
+import { submitMediaJob, listMediaJobs, cancelMediaJob, type MediaParams } from '../services/media';
 import { IPC } from '../../shared/types';
 
 function registerParserIpc(): void {
@@ -135,6 +136,83 @@ function registerBridgeIpc(): void {
   ipcMain.handle(IPC.bridgeSniffedList, () => recentSniffed());
 }
 
+function registerMediaIpc(): void {
+  const runSchema = z.object({
+    op: z.enum([
+      'convert',
+      'trim',
+      'concat',
+      'crop',
+      'watermark',
+      'speed',
+      'toGif',
+      'flip',
+      'mux',
+      'extractAudio',
+      'audioMix',
+      'audioPitch',
+      'audioEqualizer',
+      'audioReverse',
+      'denoise',
+      'vocalRemoval',
+      'addSubtitle',
+      'image'
+    ]),
+    input: z.string().min(1),
+    audio2: z.string().optional(),
+    watermarkPath: z.string().optional(),
+    subtitlePath: z.string().optional(),
+    params: z.record(z.string(), z.unknown()).optional()
+  });
+  ipcMain.handle(IPC.mediaRun, (_e, payload: unknown) => {
+    const req = runSchema.parse(payload);
+    const p: MediaParams = {
+      ...(req.params ?? {}),
+      audio2: req.audio2,
+      watermarkPath: req.watermarkPath,
+      subtitlePath: req.subtitlePath
+    };
+    if (req.op === 'concat') {
+      // 多路合并：input 为逗号分隔的视频清单 → 写 concat 清单文件
+      const list = req.input.split('|').map((s) => s.trim()).filter(Boolean);
+      if (list.length < 2) return { error: '合并至少需要 2 个输入' };
+      const dir = path.join(getSettings().tempDir, 'concat');
+      fs.mkdirSync(dir, { recursive: true });
+      const listFile = path.join(dir, `concat-${Date.now()}.txt`);
+      const body = list
+        .map((f) => 'file ' + JSON.stringify(f.replace(/\\/g, '/')))
+        .join('\n');
+      fs.writeFileSync(listFile, body, 'utf-8');
+      const r = submitMediaJob('concat', listFile, p);
+      if ('error' in r) return r;
+      return { ...r, inputs: list };
+    }
+    return submitMediaJob(req.op, req.input, p);
+  });
+  ipcMain.handle(IPC.mediaList, () => listMediaJobs());
+  const idOnly = z.object({ id: z.string().min(1) });
+  ipcMain.handle(IPC.mediaCancel, (_e, payload: unknown) => {
+    const { id } = idOnly.parse(payload);
+    return cancelMediaJob(id);
+  });
+  ipcMain.handle(IPC.mediaChooseInput, async () => {
+    const res = await dialog.showOpenDialog({
+      title: '选择媒体文件',
+      filters: [
+        { name: '媒体文件', extensions: ['mp4', 'mkv', 'webm', 'mov', 'avi', 'flv', 'ts', 'm4a', 'mp3', 'aac', 'wav', 'gif'] }
+      ],
+      properties: ['openFile', 'multiSelections']
+    });
+    if (res.canceled) return [];
+    return res.filePaths;
+  });
+  ipcMain.handle(IPC.mediaProbe, async (_e, payload: unknown) => {
+    const { file } = z.object({ file: z.string().min(1) }).parse(payload);
+    const { probeMedia } = await import('../services/media');
+    return probeMedia(file);
+  });
+}
+
 function registerAppIpc(): void {
   ipcMain.handle(IPC.appOpenPath, (_e, payload: unknown) => {
     const { p } = z.object({ p: z.string().min(1) }).parse(payload);
@@ -162,5 +240,6 @@ export function registerIpc(): void {
   registerDownloadIpc();
   registerSettingsIpc();
   registerBridgeIpc();
+  registerMediaIpc();
   registerAppIpc();
 }

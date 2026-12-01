@@ -113,5 +113,43 @@ export const IPC = {
   parseUpdate: 'parse:update',
   sniffedUpdate: 'sniffed:update',
   bridgeInfo: 'bridge:info',
-  bridgeSniffedList: 'bridge:sniffedList'
+  bridgeSniffedList: 'bridge:sniffedList',
+  mediaRun: 'media:run',
+  mediaList: 'media:list',
+  mediaCancel: 'media:cancel',
+  mediaChooseInput: 'media:chooseInput',
+  mediaProbe: 'media:probe',
+  mediaUpdate: 'media:update'
 } as const;
+
+export type MediaOpName =
+  | 'convert'
+  | 'trim'
+  | 'concat'
+  | 'crop'
+  | 'watermark'
+  | 'speed'
+  | 'toGif'
+  | 'flip'
+  | 'mux'
+  | 'extractAudio'
+  | 'audioMix'
+  | 'audioPitch'
+  | 'audioEqualizer'
+  | 'audioReverse'
+  | 'denoise'
+  | 'vocalRemoval'
+  | 'addSubtitle'
+  | 'image';
+
+export interface MediaJobView {
+  id: string;
+  op: MediaOpName;
+  label: string;
+  inputs: string[];
+  output: string;
+  status: 'pending' | 'running' | 'done' | 'failed' | 'canceled';
+  progress: number;
+  error?: string;
+  createdAt: number;
+}

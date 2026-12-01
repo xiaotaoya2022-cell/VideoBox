@@ -53,6 +53,10 @@ if (!gotLock) {
     if (E2E) {
       void runE2E();
     }
+    // M5 E2E：程序化跑一个 trim 作业验证媒体处理队列
+    if (process.env.VIDEOBOX_E2E_MEDIA === '1') {
+      void runMediaE2E();
+    }
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -154,8 +158,55 @@ function timeout(fn: () => void, ms: number): void {
   setTimeout(fn, ms);
 }
 
-function createWindow(): void {
-  const preloadPath = path.join(__dirname, '..', 'preload', 'bridge.js');
+/** M5 E2E：ffmpeg lavfi 自产样例 → trim 作业 → 校验产物（无外部输入路径） */
+async function runMediaE2E(): Promise<void> {
+  const fs = require('fs') as typeof import('fs');
+  const { submitMediaJob, listMediaJobs, generateTestSample } = require('./services/media') as typeof import('./services/media');
+  const downloadDir = path.resolve(require('./services/settings').getSettings().downloadDir);
+  const sample = path.join(downloadDir, 'media', 'e2e-sample.mp4');
+  const result: Record<string, unknown> = { sample, startedAt: new Date().toISOString() };
+  let ok = false;
+  try {
+    fs.mkdirSync(path.dirname(sample), { recursive: true });
+    await new Promise<void>((resolve, reject) => {
+      const child = generateTestSample(sample);
+      child.on('error', reject);
+      child.on('close', (code) => (code === 0 ? resolve() : reject(new Error('样例生成失败 code=' + code))));
+    });
+    const trim = submitMediaJob('trim', sample, { startSec: 1, endSec: 3 });
+    if ('error' in trim) throw new Error(trim.error);
+    const t0 = Date.now();
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 500));
+      const row = listMediaJobs().find((j) => j.id === trim.id);
+      if (!row) throw new Error('作业丢失');
+      if (row.status === 'done' || row.status === 'failed') {
+        result.trimStatus = row.status;
+        result.trimOutput = row.output;
+        result.trimError = row.error ?? null;
+        break;
+      }
+      if (Date.now() - t0 > 120000) throw new Error('trim 超时');
+    }
+    ok =
+      result.trimStatus === 'done' &&
+      typeof result.trimOutput === 'string' &&
+      fs.existsSync(result.trimOutput);
+  } catch (e) {
+    result.fatal = e instanceof Error ? e.message : String(e);
+  }
+  result.ok = ok;
+  const outFile = path.join(os.tmpdir(), 'videobox-media-e2e-result.json');
+  try {
+    fs.writeFileSync(outFile, JSON.stringify(result, null, 2), 'utf-8');
+  } catch {
+    // ignore
+  }
+  console.log('[media-e2e] ' + JSON.stringify(result));
+  app.exit(ok ? 0 : 1);
+}
+
+function createWindow(): void {  const preloadPath = path.join(__dirname, '..', 'preload', 'bridge.js');
   const rendererEntry = path.join(__dirname, '..', 'renderer', 'index.html');
   mainWindow = new BrowserWindow({
     width: 1280,

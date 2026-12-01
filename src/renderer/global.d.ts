@@ -33,6 +33,25 @@ export interface VideoBoxApi {
     Array<{ url: string; contentType?: string; contentLength?: number; host: string; ts: number }>
   >;
   onSniffedUpdate(cb: (list: Array<{ url: string; host: string; ts: number }>) => void): () => void;
+  mediaRun(req: {
+    op: string;
+    input: string;
+    audio2?: string;
+    watermarkPath?: string;
+    subtitlePath?: string;
+    params?: Record<string, unknown>;
+  }): Promise<unknown>;
+  mediaList(): Promise<unknown[]>;
+  mediaCancel(id: string): Promise<boolean>;
+  mediaChooseInput(): Promise<string[]>;
+  mediaProbe(file: string): Promise<{
+    durationSec: number;
+    width: number;
+    height: number;
+    hasVideo: boolean;
+    hasAudio: boolean;
+  }>;
+  onMediaUpdate(cb: (job: unknown) => void): () => void;
 }
 
 declare global {
