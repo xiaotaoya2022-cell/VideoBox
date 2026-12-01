@@ -22,11 +22,16 @@ import {
 } from './db';
 import { getSettings } from './settings';
 import { dedupePath, renderRelativePath } from './naming';
-import { parseWithFallback } from '../engines/registry';
+import { parseWithFallback, detectPlatform } from '../engines/registry';
 import { douyinParse, DouyinServiceError } from '../engines/douyinApi/client';
 import { bridgeParse, BridgeDownload, BridgeError, buildChildEnv } from '../engines/ytdlp/bridge';
 import { requestValidated, httpErrCode, httpErrMsg, HttpRequestError } from '../net/http';
 import { validatePublicHttpUrl } from '../net/ssrf';
+import { pickCookiesForHost, writeTempCookieFile } from './cookies';
+import { resolveProxyForPlatform } from './proxy';
+import { M3u8Downloader } from '../engines/m3u8/downloader';
+import { Aria2Rpc } from '../engines/aria2';
+import { createHttpsProxyConnectionFactory } from '../net/proxyTunnel';
 import type {
   DownloadTaskRow,
   ParseResult,
@@ -83,12 +88,34 @@ function settingsSnapshot() {
   const s = getSettings();
   return {
     downloadDir: s.downloadDir,
+    tempDir: s.tempDir,
     maxDownloadQueue: s.maxDownloadQueue,
+    chunkConcurrency: s.chunkConcurrency,
     namingTemplate: s.namingTemplate,
-    proxy: s.proxyMode === 'manual' && s.proxyUrl ? s.proxyUrl : undefined,
+    proxyMode: s.proxyMode,
+    proxyUrl: s.proxyUrl,
+    settings: s,
     parseServiceUrl: s.parseServiceUrl,
     parseServiceToken: s.parseServiceToken
   };
+}
+
+/** 按平台解析分流代理 */
+function proxyFor(platform: string): { ytdlpProxy?: string; clientProxy?: string } {
+  return resolveProxyForPlatform(getSettings(), platform);
+}
+
+/** magnet: URI 的显示名（dn 参数或 info hash） */
+function magnetTitle(url: string): string {
+  try {
+    const u = new URL(url.replace(/^magnet:/i, 'magnet://x/?'));
+    const dn = u.searchParams.get('dn');
+    if (dn) return dn;
+  } catch {
+    // fallthrough
+  }
+  const m = url.match(/btih:([0-9a-zA-Z]+)/i);
+  return m ? `magnet-${m[1].slice(0, 16)}` : 'magnet_download';
 }
 
 /** 从 parse_task 的 result_json 找回完整解析结果 */
@@ -159,10 +186,11 @@ class DirectRunner {
 
   constructor(
     private readonly task: DownloadTaskRow,
-    private readonly variant: Variant,
+    private readonly variant: Variant | null,
     private readonly onUpdate: (patch: Partial<DownloadTaskRow>) => void,
     private readonly onDone: (finalPath: string) => void,
-    private readonly onError: (code: string, message: string) => void
+    private readonly onError: (code: string, message: string) => void,
+    private readonly connectionFactory?: (target: URL) => Promise<import('net').Socket>
   ) {}
 
   async run(): Promise<void> {
@@ -205,10 +233,14 @@ class DirectRunner {
     }
     const headers: Record<string, string> = {
       'User-Agent': DEFAULT_UA_CACHE,
-      ...(this.variant.headers ?? {})
+      ...(this.variant?.headers ?? {})
     };
     if (start > 0) headers.Range = `bytes=${start}-`;
-    const res = await requestValidated(this.task.variantUrl, { headers, timeoutMs: 30000 });
+    const res = await requestValidated(this.task.variantUrl, {
+      headers,
+      timeoutMs: 30000,
+      connectionFactory: this.connectionFactory
+    });
     this.res = res.res;
     const status = res.status;
     if (status === 200 && start > 0) {
@@ -386,10 +418,207 @@ class YtdlpRunner {
 }
 
 // ---------------------------------------------------------------------------
+// m3u8 执行器（分片并发 + ffmpeg 合并；暂停=停发新分片，续传跳过已完成分片）
+// ---------------------------------------------------------------------------
+
+class M3u8Runner {
+  private downloader: M3u8Downloader | null = null;
+  private paused = false;
+  private canceled = false;
+  private succeeded = false;
+  private merging = false;
+
+  constructor(
+    private readonly task: DownloadTaskRow,
+    private readonly variant: Variant | null,
+    private readonly onUpdate: (patch: Partial<DownloadTaskRow>) => void,
+    private readonly onDone: (finalPath: string) => void,
+    private readonly onError: (code: string, message: string) => void
+  ) {}
+
+  async run(): Promise<void> {
+    const s = settingsSnapshot();
+    const tmpDir = path.join(s.tempDir, 'm3u8', this.task.id);
+    ensureDir(tmpDir);
+    const headers = { 'User-Agent': DEFAULT_UA_CACHE, ...(this.variant?.headers ?? {}) };
+    for (;;) {
+      if (this.canceled) return;
+      const downloader = new M3u8Downloader(
+        this.task.variantUrl,
+        {
+          headers,
+          chunkConcurrency: s.chunkConcurrency,
+          onProgress: (p: M3u8ProgressLike) => {
+            if (this.paused || this.canceled) return;
+            this.onUpdate({
+              status: 'downloading',
+              progress: p.percent,
+              downloadedBytes: 0,
+              totalBytes: 0,
+              speed: p.speed,
+              eta: p.eta
+            });
+          },
+          shouldStop: () => this.paused || this.canceled
+        },
+        tmpDir
+      );
+      this.downloader = downloader;
+      try {
+        await downloader.downloadAll();
+        if (this.paused) return; // 等待 resume 重新 run()
+        if (this.canceled) return;
+        this.merging = true;
+        this.onUpdate({ status: 'downloading', progress: 99.5, eta: 0, speed: 0 });
+        const outputBase = this.task.savePath.replace(/\.[^./\\]+$/, '');
+        const finalPath = await downloader.merge(outputBase);
+        this.succeeded = true;
+        this.onDone(finalPath);
+        return;
+      } catch (e) {
+        if (this.paused || this.canceled) return;
+        this.onError(httpErrCode(e), httpErrMsg(e));
+        return;
+      } finally {
+        this.downloader = null;
+      }
+    }
+  }
+
+  pause(): void {
+    this.paused = true;
+    this.downloader?.requestStop();
+  }
+
+  cancel(): void {
+    this.canceled = true;
+    this.downloader?.requestStop();
+    try {
+      fs.rmSync(path.join(settingsSnapshot().tempDir, 'm3u8', this.task.id), {
+        recursive: true,
+        force: true
+      });
+    } catch {
+      // ignore
+    }
+  }
+}
+
+interface M3u8ProgressLike {
+  percent: number;
+  downloadedSegments: number;
+  totalSegments: number;
+  speed: number;
+  eta: number;
+}
+
+// ---------------------------------------------------------------------------
+// aria2 执行器（每任务一个 aria2c 进程；BT/磁力/大文件）
+// ---------------------------------------------------------------------------
+
+class Aria2Runner {
+  private rpc: Aria2Rpc | null = null;
+  private gid: string | null = null;
+  private paused = false;
+  private canceled = false;
+  private succeeded = false;
+  private stopPoll = false;
+
+  constructor(
+    private readonly task: DownloadTaskRow,
+    private readonly onUpdate: (patch: Partial<DownloadTaskRow>) => void,
+    private readonly onDone: (finalPath: string) => void,
+    private readonly onError: (code: string, message: string) => void
+  ) {}
+
+  async run(): Promise<void> {
+    const s = settingsSnapshot();
+    const platform = getParseResult(this.task.parseTaskId)?.platform ?? 'magnet';
+    const proxy = proxyFor(platform).clientProxy;
+    try {
+      const rpc = await Aria2Rpc.launch({ dir: path.dirname(this.task.savePath), proxy, userAgent: DEFAULT_UA_CACHE });
+      this.rpc = rpc;
+      const gid = await rpc.addUri(this.task.variantUrl, {
+        dir: path.dirname(this.task.savePath),
+        out: path.basename(this.task.savePath),
+        'continue': 'true'
+      });
+      this.gid = gid;
+      const startAt = Date.now();
+      for (;;) {
+        if (this.canceled || this.stopPoll) break;
+        const st = await rpc.tellStatus(gid);
+        if (!st) {
+          if (!this.paused && !this.canceled) {
+            this.onError('aria2_lost', 'aria2 任务状态丢失');
+          }
+          return;
+        }
+        if (st.status === 'complete') {
+          this.succeeded = true;
+          const file = st.files[0]?.path ?? this.task.savePath;
+          this.onDone(file);
+          break;
+        }
+        if (st.status === 'error') {
+          this.onError('aria2_error', 'aria2 下载失败（详见任务状态）');
+          break;
+        }
+        if (st.status === 'removed') break;
+        if (st.status === 'paused') {
+          // 被外部暂停：等待 unpause
+          await sleepAria(600);
+          continue;
+        }
+        this.onUpdate({
+          status: 'downloading',
+          progress: st.totalLength > 0 ? Math.min(99.9, (st.completedLength / st.totalLength) * 100) : 0,
+          downloadedBytes: st.completedLength,
+          totalBytes: st.totalLength,
+          speed: st.downloadSpeed,
+          eta: st.downloadSpeed > 0 && st.totalLength > 0 ? Math.round((st.totalLength - st.completedLength) / st.downloadSpeed) : 0
+        });
+        await sleepAria(700);
+      }
+    } catch (e) {
+      if (!this.paused && !this.canceled && !this.succeeded) {
+        this.onError(httpErrCode(e), httpErrMsg(e));
+      }
+    } finally {
+      this.stopPoll = true;
+      await this.rpc?.shutdown().catch(() => undefined);
+      this.rpc = null;
+    }
+  }
+
+  pause(): void {
+    this.paused = true;
+    this.stopPoll = true;
+    void this.rpc?.forcePause(this.gid ?? '');
+  }
+
+  resumeHint(): void {
+    this.paused = false;
+    this.stopPoll = false;
+    void this.rpc?.unpause(this.gid ?? '');
+  }
+
+  cancel(): void {
+    this.canceled = true;
+    this.stopPoll = true;
+    void this.rpc?.remove(this.gid ?? '');
+  }
+}
+
+function sleepAria(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+// ---------------------------------------------------------------------------
 // TaskManager
 // ---------------------------------------------------------------------------
 
-type Runner = DirectRunner | YtdlpRunner;
+type Runner = DirectRunner | YtdlpRunner | M3u8Runner | Aria2Runner;
 
 class TaskManagerImpl {
   private queue: string[] = [];
@@ -425,6 +654,27 @@ class TaskManagerImpl {
       error: null
     });
     emitParse(task);
+    // BT/磁力：交给 aria2 引擎（BT URI 非 http 请求，SSRF 校验器不适用，见 DECISIONS#9）
+    if (rawUrl.trim().toLowerCase().startsWith('magnet:')) {
+      const result: ParseResult = {
+        platform: 'magnet',
+        canonicalUrl: rawUrl.trim(),
+        title: magnetTitle(rawUrl),
+        variants: [
+          {
+            quality: 'source',
+            url: rawUrl.trim(),
+            ext: 'mp4',
+            engine: 'aria2'
+          }
+        ]
+      };
+      const json = JSON.stringify(result);
+      setParseCache(urlHash, json, 10 * 60 * 1000);
+      updateParseTask(task.id, { status: 'done', platform: 'magnet', resultJson: json });
+      emitParse(getParseTask(task.id)!);
+      return { task, result };
+    }
     // 输入 URL 校验（SSRF）
     const check = await validatePublicHttpUrl(rawUrl);
     if (!check.ok) {
@@ -434,10 +684,12 @@ class TaskManagerImpl {
       return { task, error: err };
     }
     try {
+      const platform = detectPlatform(rawUrl);
+      const proxy = proxyFor(platform).ytdlpProxy;
       const outcome = await parseWithFallback(
         rawUrl,
         {},
-        { proxy: s.proxy },
+        { proxy },
         (shareUrl) => douyinParse(shareUrl, { baseUrl: s.parseServiceUrl, token: s.parseServiceToken })
       );
       const json = JSON.stringify(outcome.result);
@@ -468,7 +720,6 @@ class TaskManagerImpl {
     }
     const variant = result.variants[variantIndex];
     if (!variant) return { error: `画质序号越界: ${variantIndex}` };
-    if (variant.engine === 'm3u8') return { error: 'm3u8 引擎将在后续版本提供' };
     const savePath = computeSavePath(result, variant);
     const row = insertDownloadTask({
       id: newId(),
@@ -494,8 +745,13 @@ class TaskManagerImpl {
     return row;
   }
 
-  /** 任意直链：探测 → 建解析任务 → 入队下载（direct 引擎，Range 断点续传） */
+  /** 任意直链：探测 → 建解析任务 → 入队下载（direct 引擎，Range 断点续传）；magnet 走 aria2 */
   async enqueueDirectDownload(rawUrl: string): Promise<DownloadTaskRow | { error: string }> {
+    if (rawUrl.trim().toLowerCase().startsWith('magnet:')) {
+      const parsed = await this.parse(rawUrl.trim());
+      if (parsed.error || !parsed.result) return { error: parsed.error ?? 'magnet 解析失败' };
+      return this.enqueueDownload(parsed.task.id, 0);
+    }
     const check = await validatePublicHttpUrl(rawUrl);
     if (!check.ok) return { error: `URL 校验未通过(${check.reason})` };
     const { directEngine } = require('../engines/direct') as typeof import('../engines/direct');
@@ -544,8 +800,9 @@ class TaskManagerImpl {
 
   private startRunner(row: DownloadTaskRow): void {
     const variant = findVariant(row.parseTaskId, row.variantQuality, row.variantUrl);
+    const result = getParseResult(row.parseTaskId);
+    const platform = result?.platform ?? 'generic';
     const s = settingsSnapshot();
-    const bridgeOpts = { proxy: s.proxy };
     let runner: Runner;
     const onUpdate = (patch: Partial<DownloadTaskRow>): void => {
       this.throttledUpdate(row.id, patch);
@@ -574,15 +831,45 @@ class TaskManagerImpl {
       this.pump();
     };
     if (row.engine === 'ytdlp') {
-      runner = new YtdlpRunner(row, variant, bridgeOpts, onUpdate, onDone, onError);
+      // Cookie：按页面 host 挑选 + 临时 cookiefile（yt-dlp 会回写，不能复用同一路径）
+      let cookiesFile: string | undefined;
+      try {
+        const host = new URL(result?.canonicalUrl ?? row.variantUrl).hostname;
+        cookiesFile = writeTempCookieFile(pickCookiesForHost(s.settings.cookies, host));
+      } catch {
+        cookiesFile = undefined;
+      }
+      const proxy = proxyFor(platform).ytdlpProxy;
+      runner = new YtdlpRunner(row, variant, { cookiesFile, proxy }, onUpdate, onDone, onError);
       this.active.set(row.id, runner);
       (runner as YtdlpRunner).run();
-    } else {
-      // douyinApi/direct：变体直链走 DirectRunner
-      runner = new DirectRunner(row, variant ?? { quality: row.variantQuality, url: row.variantUrl, ext: 'mp4', engine: 'direct' }, onUpdate, onDone, onError);
-      this.active.set(row.id, runner);
-      void (runner as DirectRunner).run();
+      return;
     }
+    if (row.engine === 'm3u8') {
+      runner = new M3u8Runner(row, variant, onUpdate, onDone, onError);
+      this.active.set(row.id, runner);
+      void (runner as M3u8Runner).run();
+      return;
+    }
+    if (row.engine === 'aria2') {
+      runner = new Aria2Runner(row, onUpdate, onDone, onError);
+      this.active.set(row.id, runner);
+      void (runner as Aria2Runner).run();
+      return;
+    }
+    // douyinApi/direct：变体直链走 DirectRunner（https 手动代理走 CONNECT 隧道）
+    const proxy = proxyFor(platform).clientProxy;
+    const connectionFactory = proxy ? createHttpsProxyConnectionFactory(proxy) : undefined;
+    runner = new DirectRunner(
+      row,
+      variant ?? { quality: row.variantQuality, url: row.variantUrl, ext: 'mp4', engine: 'direct' },
+      onUpdate,
+      onDone,
+      onError,
+      connectionFactory
+    );
+    this.active.set(row.id, runner);
+    void (runner as DirectRunner).run();
   }
 
   private throttledUpdate(id: string, patch: Partial<DownloadTaskRow>): void {

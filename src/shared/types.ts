@@ -1,6 +1,6 @@
 // 前后端共享类型（IPC 与任务模型）。保持纯净：不得 import electron/node 专有模块。
 
-export type EngineId = 'ytdlp' | 'douyinApi' | 'direct' | 'm3u8';
+export type EngineId = 'ytdlp' | 'douyinApi' | 'direct' | 'm3u8' | 'aria2';
 
 export interface Variant {
   /** hd | sd | audio | cover | p1080 ... 按画质降序 */
@@ -79,6 +79,9 @@ export interface AppSettings {
   namingTemplate: string;
   proxyMode: 'system' | 'manual';
   proxyUrl: string;
+  /** M2-5 分流开关：关闭某分组的 manual 代理（默认开） */
+  proxyDomestic: boolean;
+  proxyInternational: boolean;
   parseServiceUrl: string;
   parseServiceToken: string;
   uiLang: string;
@@ -91,6 +94,7 @@ export const IPC = {
   parserParse: 'parser:parse',
   parserHistory: 'parser:history',
   downloadCreate: 'download:create',
+  downloadCreateBatch: 'download:createBatch',
   downloadList: 'download:list',
   downloadPause: 'download:pause',
   downloadResume: 'download:resume',
@@ -100,6 +104,9 @@ export const IPC = {
   settingsGet: 'settings:get',
   settingsSet: 'settings:set',
   settingsChooseDir: 'settings:chooseDirectory',
+  settingsImportCookies: 'settings:importCookies',
+  settingsExportCookies: 'settings:exportCookies',
+  settingsClearCookies: 'settings:clearCookies',
   appOpenPath: 'app:openPath',
   appShowInFolder: 'app:showInFolder',
   taskUpdate: 'task:update',

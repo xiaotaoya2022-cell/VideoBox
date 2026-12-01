@@ -189,6 +189,21 @@ export default function HomePage() {
                     >
                       下载
                     </Button>
+                    <Button
+                      onClick={async () => {
+                        const idxs = entry.result.variants
+                          .map((v, i) => (v.quality.toLowerCase() === 'audio' || v.quality.startsWith('image') ? -1 : i))
+                          .filter((i) => i >= 0);
+                        const res = await window.videobox.createDownloadBatch({
+                          parseTaskId: entry.task.id,
+                          variantIndexes: idxs.length > 0 ? idxs : [0]
+                        });
+                        if ('error' in res) messageApi.error(res.error);
+                        else messageApi.success(`已批量加入 ${res.length} 个下载任务`);
+                      }}
+                    >
+                      下载全部画质
+                    </Button>
                   </Space>
                 </div>
               </div>

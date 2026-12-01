@@ -17,6 +17,11 @@ export interface VideoBoxApi {
     variantIndex: number;
     masterId?: string;
   }): Promise<DownloadTaskRow | { error: string }>;
+  createDownloadBatch(args: {
+    parseTaskId: string;
+    variantIndexes: number[];
+    masterId?: string;
+  }): Promise<DownloadTaskRow[] | { error: string }>;
   pause(id: string): Promise<boolean>;
   resume(id: string): Promise<boolean>;
   cancel(id: string): Promise<boolean>;
@@ -25,6 +30,9 @@ export interface VideoBoxApi {
   getSettings(): Promise<AppSettings>;
   setSettings(patch: Partial<AppSettings>): Promise<AppSettings>;
   chooseDirectory(): Promise<string | null>;
+  importCookies(): Promise<{ imported: number; cookies?: Record<string, string> }>;
+  exportCookies(): Promise<{ ok: boolean; path?: string }>;
+  clearCookies(): Promise<{ cookies: Record<string, string> }>;
   openPath(p: string): Promise<{ ok: boolean; error?: string }>;
   showInFolder(p: string): Promise<{ ok: boolean; error?: string }>;
   onTaskUpdate(cb: (row: DownloadTaskRow) => void): () => void;
@@ -35,6 +43,7 @@ const api: VideoBoxApi = {
   parse: (url) => ipcRenderer.invoke('parser:parse', { url }),
   listDownloads: () => ipcRenderer.invoke('download:list'),
   createDownload: (args) => ipcRenderer.invoke('download:create', args),
+  createDownloadBatch: (args) => ipcRenderer.invoke('download:createBatch', args),
   pause: (id) => ipcRenderer.invoke('download:pause', { id }),
   resume: (id) => ipcRenderer.invoke('download:resume', { id }),
   cancel: (id) => ipcRenderer.invoke('download:cancel', { id }),
@@ -43,6 +52,9 @@ const api: VideoBoxApi = {
   getSettings: () => ipcRenderer.invoke('settings:get'),
   setSettings: (patch) => ipcRenderer.invoke('settings:set', patch),
   chooseDirectory: () => ipcRenderer.invoke('settings:chooseDirectory'),
+  importCookies: () => ipcRenderer.invoke('settings:importCookies'),
+  exportCookies: () => ipcRenderer.invoke('settings:exportCookies'),
+  clearCookies: () => ipcRenderer.invoke('settings:clearCookies'),
   openPath: (p) => ipcRenderer.invoke('app:openPath', { p }),
   showInFolder: (p) => ipcRenderer.invoke('app:showInFolder', { p }),
   onTaskUpdate: (cb) => {

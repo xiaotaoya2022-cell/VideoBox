@@ -1,7 +1,8 @@
 /**
- * 抖音解析服务客户端（本地自托管 Evil0ctal/Douyin_TikTok_Download_API）。
+ * 抖音解析服务客户端（本地自托管薄包装服务，引擎 douyin-tiktok-scraper）。
  * 《实施规范》§6：本地解析服务是"受信通道"，走本专用实现（固定 baseURL + token），
  * 不走通用 SSRF 校验器；该通道之外的一切请求一律过校验器。
+ * 服务返回的下载直链仍逐条过"私有/保留 IP"检查后才入库（见 DECISIONS#8）。
  */
 import type { ParseResult, Variant } from '../../../shared/types';
 import { isBlockedIp } from '../../net/ssrf';
@@ -20,26 +21,36 @@ export class DouyinServiceError extends Error {
   }
 }
 
-interface DouyinBitRate {
-  gear_name?: string;
-  quality?: string | number;
-  play_addr?: { url_list?: string[]; data_size?: number | string };
-}
-interface DouyinAweme {
-  aweme_id?: string;
-  desc?: string;
-  author?: { nickname?: string };
-  video?: {
-    cover?: { url_list?: string[] };
-    origin_cover?: { url_list?: string[] };
-    bit_rate?: DouyinBitRate[];
-    play_addr?: { url_list?: string[]; data_size?: number | string };
-    duration?: number;
-  };
-  music?: { play_url?: { url_list?: string[] } };
+interface UrlListHolder {
+  url_list?: string[];
 }
 
-/** douyin CDN 直链也要过私有/保留 IP 检查（不含 localhost/域名黑名单；域名为公网 CDN） */
+interface HybridResult {
+  type?: string; // video | image
+  platform?: string;
+  aweme_id?: string;
+  desc?: string;
+  create_time?: number;
+  author?: { nickname?: string };
+  cover_data?: {
+    cover?: UrlListHolder;
+    origin_cover?: UrlListHolder;
+    dynamic_cover?: UrlListHolder;
+  };
+  video_data?: {
+    nwm_video_url?: string;
+    nwm_video_url_HQ?: string;
+    wm_video_url?: string;
+    wm_video_url_HQ?: string;
+  };
+  image_data?: {
+    no_watermark_image_list?: string[];
+    watermark_image_list?: string[];
+  };
+  music?: { play_url?: UrlListHolder };
+}
+
+/** 下载直链也要过私有/保留 IP 检查（域名为公网 CDN） */
 function isPublicUrl(u: string): boolean {
   try {
     const url = new URL(u);
@@ -61,6 +72,10 @@ function pickUrl(list?: string[]): string {
   return '';
 }
 
+function safeUrl(u?: string): string {
+  return u && isPublicUrl(u) ? u : '';
+}
+
 export async function douyinParse(
   shareUrl: string,
   cfg: DouyinClientConfig,
@@ -69,11 +84,11 @@ export async function douyinParse(
   const base = cfg.baseUrl.replace(/\/+$/, '');
   const endpoint = `${base}/api/hybrid/video_data?url=${encodeURIComponent(shareUrl)}`;
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 20000);
+  const timer = setTimeout(() => ctrl.abort(), 30000);
   let res: Response;
   try {
     res = await fetch(endpoint, {
-      headers: { Authorization: `Bearer ${cfg.token}` },
+      headers: cfg.token ? { Authorization: `Bearer ${cfg.token}` } : undefined,
       signal: ctrl.signal
     });
   } catch (e) {
@@ -84,74 +99,59 @@ export async function douyinParse(
     );
   }
   clearTimeout(timer);
-  if (!res.ok) {
-    throw new DouyinServiceError(
-      res.status === 401 || res.status === 403 ? 'service_auth_failed' : 'service_bad_status',
-      `抖音解析服务返回 HTTP ${res.status}`
-    );
+  if (res.status === 401 || res.status === 403) {
+    throw new DouyinServiceError('service_auth_failed', `抖音解析服务鉴权失败(HTTP ${res.status})`);
   }
-  let body: { code?: number; data?: { aweme_detail?: DouyinAweme; aweme_list?: DouyinAweme[] } };
+  if (!res.ok) {
+    throw new DouyinServiceError('service_bad_status', `抖音解析服务返回 HTTP ${res.status}`);
+  }
+  let body: { code?: number; message?: string; data?: HybridResult | null };
   try {
     body = (await res.json()) as typeof body;
   } catch {
     throw new DouyinServiceError('service_bad_response', '抖音解析服务返回非 JSON');
   }
-  const aweme =
-    body.data?.aweme_detail ??
-    body.data?.aweme_list?.[0] ??
-    ((body as { aweme_detail?: DouyinAweme }).aweme_detail ?? undefined);
-  if (!aweme || (!aweme.video && !aweme.music)) {
-    throw new DouyinServiceError('parse_empty', '抖音解析服务未返回可用媒体');
+  if (body.code !== 200 || !body.data) {
+    throw new DouyinServiceError(
+      'parse_failed',
+      body.message ? `解析服务返回失败: ${body.message.slice(0, 300)}` : '解析服务未返回数据'
+    );
   }
+  const data = body.data;
   const variants: Variant[] = [];
-  const bitRates = aweme.video?.bit_rate ?? [];
-  // 按画质降序：quality/数据量取高者
-  const sorted = [...bitRates].sort((a, b) => {
-    const qa = Number(a.quality ?? 0);
-    const qb = Number(b.quality ?? 0);
-    if (qb !== qa) return qb - qa;
-    return Number(b.play_addr?.data_size ?? 0) - Number(a.play_addr?.data_size ?? 0);
-  });
-  for (const br of sorted) {
-    const url = pickUrl(br.play_addr?.url_list);
-    if (!url) continue;
-    variants.push({
-      quality: String(br.gear_name ?? br.quality ?? 'hd'),
-      url,
-      ext: 'mp4',
-      sizeBytes: br.play_addr?.data_size ? Number(br.play_addr.data_size) : undefined,
-      engine: 'douyinApi'
+  if (data.type === 'image') {
+    const images = (data.image_data?.no_watermark_image_list ?? []).filter(isPublicUrl);
+    images.forEach((u, i) => {
+      variants.push({
+        quality: `image${i + 1}`,
+        url: u,
+        ext: 'jpg',
+        engine: 'douyinApi'
+      });
     });
   }
-  const playAddr = pickUrl(aweme.video?.play_addr?.url_list);
-  if (playAddr && !variants.some((v) => v.url === playAddr)) {
-    variants.unshift({
-      quality: 'hd',
-      url: playAddr,
-      ext: 'mp4',
-      engine: 'douyinApi'
-    });
+  const videoHd = safeUrl(data.video_data?.nwm_video_url_HQ);
+  const videoSd = safeUrl(data.video_data?.nwm_video_url);
+  if (videoHd) {
+    variants.push({ quality: 'hd', url: videoHd, ext: 'mp4', engine: 'douyinApi' });
   }
-  const musicUrl = pickUrl(aweme.music?.play_url?.url_list);
+  if (videoSd && videoSd !== videoHd) {
+    variants.push({ quality: 'sd', url: videoSd, ext: 'mp4', engine: 'douyinApi' });
+  }
+  const musicUrl = pickUrl(data.music?.play_url?.url_list);
   if (musicUrl) {
-    variants.push({
-      quality: 'audio',
-      url: musicUrl,
-      ext: 'mp3',
-      engine: 'douyinApi'
-    });
+    variants.push({ quality: 'audio', url: musicUrl, ext: 'mp3', engine: 'douyinApi' });
   }
   if (variants.length === 0) {
-    throw new DouyinServiceError('parse_empty', '抖音解析结果中无可用直链');
+    throw new DouyinServiceError('parse_empty', '解析结果中无可用直链');
   }
   return {
-    platform: 'douyin',
+    platform: data.platform === 'bilibili' ? 'bilibili' : data.platform === 'tiktok' ? 'tiktok' : 'douyin',
     canonicalUrl: shareUrl,
-    title: aweme.desc || 'douyin_video',
-    coverUrl: pickUrl(aweme.video?.origin_cover?.url_list) || pickUrl(aweme.video?.cover?.url_list) || undefined,
-    durationSec: aweme.video?.duration ? Math.round(aweme.video.duration / 1000) : undefined,
-    uploader: aweme.author?.nickname,
-    videoId: aweme.aweme_id,
+    title: data.desc || 'douyin_media',
+    coverUrl: pickUrl(data.cover_data?.origin_cover?.url_list) || pickUrl(data.cover_data?.cover?.url_list) || undefined,
+    uploader: data.author?.nickname,
+    videoId: data.aweme_id,
     variants
   };
 }

@@ -16,6 +16,14 @@ extraResources:
     to: yt_bridge
     filter:
       - "**/*"
+  - from: vendor/ffmpeg
+    to: ffmpeg
+    filter:
+      - "*.exe"
+  - from: vendor/aria2
+    to: aria2
+    filter:
+      - "*.exe"
 win:
   target:
     - target: nsis

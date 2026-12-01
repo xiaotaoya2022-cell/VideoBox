@@ -28,6 +28,8 @@ interface RequestOptions {
   maxRedirects?: number;
   onEachHop?: (url: string) => void;
   timeoutMs?: number;
+  /** 手动代理连接工厂（每跳重建连接；重定向后以新的目标 URL 调用） */
+  connectionFactory?: (target: URL) => Promise<import('net').Socket>;
 }
 
 /** 发起 GET/HEAD：先校验 URL（含 DNS 解析），3xx 手动跟随且每跳复检。 */
@@ -42,11 +44,17 @@ export async function requestValidated(rawUrl: string, opts: RequestOptions = {}
     opts.onEachHop?.(current);
     const u = new URL(current);
     const mod = u.protocol === 'https:' ? https : http;
+    const preConn = opts.connectionFactory ? await opts.connectionFactory(u) : undefined;
     const res = await new Promise<http.IncomingMessage>((resolve, reject) => {
       const req = mod.request(u, {
         method: opts.method ?? 'GET',
         headers: opts.headers,
-        timeout: opts.timeoutMs ?? 20000
+        timeout: opts.timeoutMs ?? 20000,
+        createConnection: preConn
+          ? () => {
+              return preConn;
+            }
+          : undefined
       });
       req.on('response', resolve);
       req.on('timeout', () => {

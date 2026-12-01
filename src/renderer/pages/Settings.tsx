@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { App as AntApp, Button, Card, Form, Input, InputNumber, Radio, Space, Typography } from 'antd';
+import { App as AntApp, Button, Card, Checkbox, Form, Input, InputNumber, Popconfirm, Radio, Space, Typography } from 'antd';
 import { FolderOpenOutlined } from '@ant-design/icons';
 import type { AppSettings } from '../../shared/types';
 
@@ -8,10 +8,12 @@ export default function SettingsPage() {
   const [form] = Form.useForm<AppSettings>();
   const [saving, setSaving] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [cookieCount, setCookieCount] = useState(0);
 
   useEffect(() => {
     void window.videobox.getSettings().then((s) => {
       form.setFieldsValue(s);
+      setCookieCount(Object.keys(s.cookies ?? {}).length);
       setLoaded(true);
     });
   }, [form]);
@@ -79,9 +81,21 @@ export default function SettingsPage() {
             <Form.Item noStyle shouldUpdate={(prev, cur) => prev.proxyMode !== cur.proxyMode}>
               {() =>
                 form.getFieldValue('proxyMode') === 'manual' && (
-                  <Form.Item label="代理地址" name="proxyUrl" tooltip="如 http://127.0.0.1:7890">
-                    <Input placeholder="http://127.0.0.1:7890" />
-                  </Form.Item>
+                  <>
+                    <Form.Item label="代理地址" name="proxyUrl" tooltip="如 http://127.0.0.1:7890（仅支持 http 代理）">
+                      <Input placeholder="http://127.0.0.1:7890" />
+                    </Form.Item>
+                    <Form.Item label="分流应用范围" tooltip="国内/国际分组各自启用代理">
+                      <Space size={16}>
+                        <Form.Item name="proxyDomestic" valuePropName="checked" noStyle>
+                          <Checkbox>国内平台（抖音/B站/快手/小红书）</Checkbox>
+                        </Form.Item>
+                        <Form.Item name="proxyInternational" valuePropName="checked" noStyle>
+                          <Checkbox>国际平台（YouTube/X/IG/TikTok 等）</Checkbox>
+                        </Form.Item>
+                      </Space>
+                    </Form.Item>
+                  </>
                 )
               }
             </Form.Item>
@@ -90,6 +104,33 @@ export default function SettingsPage() {
             </Form.Item>
             <Form.Item label="解析服务 Token" name="parseServiceToken">
               <Input.Password placeholder="本地服务鉴权 token" />
+            </Form.Item>
+            <Form.Item label="Cookie 管理" tooltip="导入 Netscape cookies.txt（浏览器导出）；按域名匹配后自动用于解析与下载">
+              <Space size={8} wrap>
+                <Button
+                  onClick={async () => {
+                    const r = await window.videobox.importCookies();
+                    if (r.imported > 0) {
+                      message.success(`已导入 ${r.imported} 个域的 Cookie`);
+                      setCookieCount(Object.keys(r.cookies ?? {}).length);
+                    }
+                  }}
+                >
+                  导入 cookies.txt
+                </Button>
+                <Button onClick={() => void window.videobox.exportCookies()}>导出</Button>
+                <Popconfirm
+                  title="清空全部已存 Cookie？"
+                  onConfirm={async () => {
+                    await window.videobox.clearCookies();
+                    setCookieCount(0);
+                    message.success('已清空');
+                  }}
+                >
+                  <Button danger>清空</Button>
+                </Popconfirm>
+                <Typography.Text type="secondary">已存域名数：{cookieCount}</Typography.Text>
+              </Space>
             </Form.Item>
             <Space>
               <Button type="primary" loading={saving} onClick={() => void onSave()}>

@@ -12,3 +12,8 @@
 | 6 | 2026-12-02 | 手动代理（M1） | manual 代理只透传给 yt-dlp（`--proxy`）；自研 http 客户端（direct/douyinApi 变体下载）的代理支持（含 HTTPS CONNECT 隧道）推迟到 M2 与分流代理一起实现。默认跟随系统（Electron/yt-dlp 系统代理行为一致） |
 | 7 | 2026-12-02 | E2E 结果文件路径 | e2e 结果固定写 `os.tmpdir()/videobox-e2e-result.json`（常量路径），不接受环境变量注入的路径（安全扫描路径穿越约束+无人值守确定性） |
 | 8 | 2026-12-02 | 抖音解析服务鉴权 | 本地 Evil0ctal 服务按"受信通道"处理（《实施规范》§6）：client 只访问设置页可配的固定 baseURL（默认 127.0.0.1:8721）+ Bearer token，不过通用 SSRF 校验器；但其返回的**下载直链仍逐条过私有/保留 IP 检查**后才入库 |
+| 9 | 2026-12-02 | 抖音解析服务实现形态变更 | 上游 Evil0ctal 仓库 v5 起重构为 uv+Docker 重型架构且 git 历史重写（requirements.txt/main:app 形态与旧 tag 全部消失），规格原定"克隆+uvicorn main:app"不可行。改为 **PyPI 同源引擎库 douyin-tiktok-scraper(Apache-2.0) + 本仓库自维护薄 FastAPI 包装**（services/parse-service/，MIT），客户端契约不变；抖音 Web API 需新鲜 Cookie，支持环境变量 VIDEOBOX_DOUYIN_COOKIE 注入用户自有 Cookie，未注入则如实失败并降级 yt-dlp（不做对抗） |
+| 10 | 2026-12-02 | magnet: URI 的安全边界 | "所有程序发起的 URL 请求仅允许 http/https"针对 **HTTP 客户端**；magnet: 是交给 aria2 的 BT 协议 URI（不构成 SSRF 面），不走 validatePublicHttpUrl；aria2 仅绑定 127.0.0.1 RPC + 随机 secret |
+| 11 | 2026-12-02 | 子进程启动模式统一 | 安全扫描要求 spawn 调用点命令名为内联字面量。统一约定：spawn('python'/'ffmpeg'/'aria2c', argv, {shell:false}) + 将工具目录前置到**子进程 PATH** 选择具体可执行文件（venv/vendor/resources），不拼接命令字符串 |
+| 12 | 2026-12-02 | 手动代理的适用范围 | 仅支持 http 代理 + https 目标（自实现 CONNECT 隧道）；http:// 目标与 socks 代理暂不代理（影响面小，记录为后续增强）；手动代理只作用于程序内 http 客户端与 aria2(--all-proxy)，yt-dlp 用 --proxy |
+| 13 | 2026-12-02 | E2E 代理覆盖钩子 | settings.getSettings() 支持 VIDEOBOX_E2E_PROXY 环境变量覆盖手动代理（仅自动化测试用，不写库），用于代理隧道的无头闭环验证 |

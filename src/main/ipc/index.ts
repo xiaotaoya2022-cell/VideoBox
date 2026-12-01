@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { taskManager } from '../services/taskQueue';
 import { getSettings, updateSettings } from '../services/settings';
 import { listParseTasks } from '../services/db';
+import { parseNetscape, aggregateByDomain, renderNetscape } from '../services/cookies';
 import { IPC } from '../../shared/types';
 
 function registerParserIpc(): void {
@@ -28,6 +29,15 @@ function registerDownloadIpc(): void {
   ipcMain.handle(IPC.downloadCreate, (_e, payload: unknown) => {
     const { parseTaskId, variantIndex, masterId } = createSchema.parse(payload);
     return taskManager.enqueueDownload(parseTaskId, variantIndex);
+  });
+  const createBatchSchema = z.object({
+    parseTaskId: z.string().min(1),
+    variantIndexes: z.array(z.number().int().min(0)).min(1).max(50),
+    masterId: z.string().min(1).optional()
+  });
+  ipcMain.handle(IPC.downloadCreateBatch, (_e, payload: unknown) => {
+    const { parseTaskId, variantIndexes, masterId } = createBatchSchema.parse(payload);
+    return taskManager.enqueueDownloadBatch(parseTaskId, variantIndexes, masterId);
   });
   const idSchema = z.object({ id: z.string().min(1) });
   ipcMain.handle(IPC.downloadPause, (_e, payload: unknown) => {
@@ -81,6 +91,37 @@ function registerSettingsIpc(): void {
     const res = await dialog.showOpenDialog({ properties: ['openDirectory', 'createDirectory'] });
     if (res.canceled || res.filePaths.length === 0) return null;
     return res.filePaths[0];
+  });
+  // Cookie 管理（M2-4）：Netscape 文件导入/导出
+  ipcMain.handle(IPC.settingsImportCookies, async () => {
+    const res = await dialog.showOpenDialog({
+      title: '导入 Netscape cookies.txt',
+      filters: [{ name: 'Cookies', extensions: ['txt'] }],
+      properties: ['openFile']
+    });
+    if (res.canceled || res.filePaths.length === 0) return { imported: 0 };
+    const text = fs.readFileSync(res.filePaths[0], 'utf-8');
+    const lines = parseNetscape(text);
+    const aggregated = aggregateByDomain(lines);
+    const cur = getSettings();
+    const merged = { ...cur.cookies, ...aggregated };
+    const next = updateSettings({ cookies: merged });
+    return { imported: Object.keys(aggregated).length, cookies: next.cookies };
+  });
+  ipcMain.handle(IPC.settingsExportCookies, async () => {
+    const res = await dialog.showSaveDialog({
+      title: '导出 Netscape cookies.txt',
+      defaultPath: 'cookies.txt',
+      filters: [{ name: 'Cookies', extensions: ['txt'] }]
+    });
+    if (res.canceled || !res.filePath) return { ok: false };
+    const cur = getSettings();
+    fs.writeFileSync(res.filePath, renderNetscape(cur.cookies), 'utf-8');
+    return { ok: true, path: res.filePath };
+  });
+  ipcMain.handle(IPC.settingsClearCookies, () => {
+    const next = updateSettings({ cookies: {} });
+    return { cookies: next.cookies };
   });
 }
 

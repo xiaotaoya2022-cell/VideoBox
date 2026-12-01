@@ -19,6 +19,8 @@ export function defaultSettings(): AppSettings {
     namingTemplate: DEFAULT_NAMING_TEMPLATE,
     proxyMode: 'system',
     proxyUrl: '',
+    proxyDomestic: true,
+    proxyInternational: true,
     parseServiceUrl: 'http://127.0.0.1:8721',
     parseServiceToken: 'videobox-local',
     uiLang: 'zh-CN',
@@ -46,7 +48,13 @@ function parseOr(defaults: AppSettings): AppSettings {
 
 export function getSettings(): AppSettings {
   if (!cached) cached = parseOr(defaultSettings());
-  return cached;
+  const out = cached;
+  // E2E 专用钩子：自动化测试用环境变量覆盖手动代理（不写入数据库）
+  const e2eProxy = process.env.VIDEOBOX_E2E_PROXY;
+  if (e2eProxy) {
+    return { ...out, proxyMode: 'manual' as const, proxyUrl: e2eProxy };
+  }
+  return out;
 }
 
 export function updateSettings(patch: Partial<AppSettings>): AppSettings {

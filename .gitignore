@@ -7,5 +7,6 @@ release/
 .mimosa/
 .venv-ytdlp/
 .parse-service/
+vendor/
 *.log
 .DS_Store

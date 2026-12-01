@@ -66,12 +66,13 @@ export const directEngine: Engine = {
     const lenRaw = res.headers['content-length'];
     const sizeBytes = lenRaw ? Number(lenRaw) : undefined;
     const ext = extFromUrlOrType(finalUrl, ct);
+    const isHls = ext === 'm3u8' || (ct ?? '').toLowerCase().includes('mpegurl');
     const variant: Variant = {
       quality: 'source',
       url: finalUrl,
-      ext,
+      ext: isHls ? 'mp4' : ext,
       sizeBytes,
-      engine: 'direct'
+      engine: isHls ? 'm3u8' : 'direct'
     };
     return {
       platform: 'direct',
