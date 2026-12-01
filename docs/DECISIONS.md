@@ -17,3 +17,7 @@
 | 11 | 2026-12-02 | 子进程启动模式统一 | 安全扫描要求 spawn 调用点命令名为内联字面量。统一约定：spawn('python'/'ffmpeg'/'aria2c', argv, {shell:false}) + 将工具目录前置到**子进程 PATH** 选择具体可执行文件（venv/vendor/resources），不拼接命令字符串 |
 | 12 | 2026-12-02 | 手动代理的适用范围 | 仅支持 http 代理 + https 目标（自实现 CONNECT 隧道）；http:// 目标与 socks 代理暂不代理（影响面小，记录为后续增强）；手动代理只作用于程序内 http 客户端与 aria2(--all-proxy)，yt-dlp 用 --proxy |
 | 13 | 2026-12-02 | E2E 代理覆盖钩子 | settings.getSettings() 支持 VIDEOBOX_E2E_PROXY 环境变量覆盖手动代理（仅自动化测试用，不写库），用于代理隧道的无头闭环验证 |
+| 14 | 2026-12-02 | 转写"双路线"的云路线选型 | 听悟 CreateTask 需先把媒体传到用户 OSS（V4 签名上传）且无 Key 不可验证；改用 **OpenAI 兼容 /audio/transcriptions** 作为云路线（SiliconFlow/DashScope 兼容模式等均可接），用户填 baseUrl+Key+模型即用；听悟留待后续按需补 |
+| 15 | 2026-12-02 | faster-whisper 依赖 pin | faster-whisper 1.2.1 与 av≥15 不兼容（av.open 移除 metadata_errors 参数）且 hf_hub 1.x 有 open() 兼容问题：setup-whisper.sh 固定 `huggingface_hub<1.0` + `av==14.2.0`(--only-binary)，模型下载走 hf-mirror.com |
+| 16 | 2026-12-02 | E2E LLM mock 钩子 | VIDEOBOX_E2E_LLM=<baseUrl> 时 LLM 配置覆盖为本地 mock（scripts/llm-mock-for-e2e.js），验证 OpenAI 兼容全链路（真实云 Key 由用户配置后自然可用） |
+| 17 | 2026-12-02 | M7 不在本轮实施 | M7 全部条目（百炼/火山图片工具、ICE/MediaKit 去水印、OSS/R2 同步）依赖用户云 Key 无法验证，录屏需真实屏幕交互验证；按"质量优先、不留半成品"原则延后，下轮补接口结构 |

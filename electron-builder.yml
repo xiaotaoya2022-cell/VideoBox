@@ -1,11 +1,16 @@
 appId: com.videobox.app
 productName: VideoBox
 copyright: Copyright © 2026 VideoBox Contributors
+# v0.1 不含自动更新（electron-updater 未引入），禁用发布配置以免 update-info 步骤崩溃
+publish: null
 directories:
   output: dist
   buildResources: build
 files:
-  - dist/**/*
+  - dist/main/**/*
+  - dist/preload/**/*
+  - dist/renderer/**/*
+  - dist/shared/**/*
   - package.json
   - "!**/*.map"
 asar: true
