@@ -4,6 +4,7 @@ const http = require('http');
 
 const port = Number(process.argv[2] || 18099);
 const server = http.createServer((req, res) => {
+  console.log('[llm-mock] req', req.method, req.url);
   if (req.method === 'POST' && (req.url || '').endsWith('/chat/completions')) {
     let body = '';
     req.on('data', (d) => {
