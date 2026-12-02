@@ -788,6 +788,55 @@ class TaskManagerImpl {
     return rows;
   }
 
+  /** 封面图资产入队（direct 引擎下载，走下载队列统一生命周期） */
+  enqueueCoverAsset(parseTaskId: string): DownloadTaskRow | { error: string } {
+    const result = getParseResult(parseTaskId);
+    if (!result) return { error: '解析任务不存在或无结果' };
+    if (!result.coverUrl) return { error: '该内容没有可用封面' };
+    const variant: Variant = {
+      quality: 'cover',
+      url: result.coverUrl,
+      ext: (result.coverUrl.split('?')[0].match(/\.(\w{3,4})$/)?.[1] ?? 'jpg').toLowerCase(),
+      engine: 'direct'
+    };
+    const savePath = computeSavePath(result, variant);
+    const row = insertDownloadTask({
+      id: newId(),
+      masterId: null,
+      parseTaskId,
+      engine: 'direct',
+      variantQuality: 'cover',
+      variantUrl: variant.url,
+      title: result.title + '（封面）',
+      savePath,
+      fileType: 'image',
+      status: 'pending',
+      progress: 0,
+      downloadedBytes: 0,
+      totalBytes: 0,
+      speed: 0,
+      eta: 0,
+      error: null
+    });
+    emitTask(row);
+    this.queue.push(row.id);
+    this.pump();
+    return row;
+  }
+
+  /** 重新下载：已完成任务按原解析结果找回变体重建入队（B6 快捷动作） */
+  redo(id: string): DownloadTaskRow | { error: string } {
+    const row = getDownloadTask(id);
+    if (!row) return { error: '任务不存在' };
+    const result = getParseResult(row.parseTaskId);
+    if (!result) return { error: '解析记录已清理，请重新解析后下载' };
+    const idx = result.variants.findIndex(
+      (v) => v.url === row.variantUrl || v.quality === row.variantQuality
+    );
+    if (idx < 0) return { error: '原画质已不在解析结果中，请重新解析' };
+    return this.enqueueDownload(row.parseTaskId!, idx);
+  }
+
   private pump(): void {
     const s = settingsSnapshot();
     while (this.active.size < s.maxDownloadQueue && this.queue.length > 0) {

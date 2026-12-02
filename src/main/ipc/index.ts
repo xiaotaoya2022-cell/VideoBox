@@ -4,6 +4,7 @@
 import { dialog, ipcMain, shell } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as net from 'net';
 import { z } from 'zod';
 import { taskManager } from '../services/taskQueue';
 import { getSettings, updateSettings } from '../services/settings';
@@ -11,9 +12,14 @@ import { listParseTasks } from '../services/db';
 import { parseNetscape, aggregateByDomain, renderNetscape } from '../services/cookies';
 import { bridgeToken, recentSniffed } from '../services/bridge';
 import { submitMediaJob, listMediaJobs, cancelMediaJob, type MediaParams } from '../services/media';
+import { renderRelativePath, sanitizeSegment } from '../services/naming';
+import { validatePublicHttpUrl } from '../net/ssrf';
+import { VENV_SCRIPTS_DIR } from '../engines/ytdlp/bridge';
+import { aria2ToolDir, ffmpegToolDir } from '../util/proc';
 import type { TranscribeResult } from '../services/transcribe';
 import type { ChatMessage } from '../services/llm';
 import { IPC } from '../../shared/types';
+import type { DiagnosticsReport } from '../../shared/types';
 
 function registerParserIpc(): void {
   const parseSchema = z.object({ url: z.string().min(4).max(4096) });
@@ -84,7 +90,15 @@ function registerSettingsIpc(): void {
     parseServiceUrl: z.string().max(500).optional(),
     parseServiceToken: z.string().max(500).optional(),
     uiLang: z.string().max(10).optional(),
-    cookies: z.record(z.string(), z.string()).optional()
+    uiTheme: z.enum(['dark', 'light']).optional(),
+    cookies: z.record(z.string(), z.string()).optional(),
+    whisperModel: z.string().max(100).optional(),
+    asrCloudBaseUrl: z.string().max(500).optional(),
+    asrCloudApiKey: z.string().max(500).optional(),
+    asrCloudModel: z.string().max(200).optional(),
+    llmBaseUrl: z.string().max(500).optional(),
+    llmApiKey: z.string().max(500).optional(),
+    llmModel: z.string().max(200).optional()
   });
   ipcMain.handle(IPC.settingsGet, () => getSettings());
   ipcMain.handle(IPC.settingsSet, (_e, payload: unknown) => {
@@ -303,6 +317,158 @@ function registerAppIpc(): void {
   });
 }
 
+/** 第二轮新增：资产（封面/文案 TXT）、命名预览、诊断、外链、重下（DECISIONS D25/D28/D31/D35） */
+function registerRound2Ipc(): void {
+  // 保存封面为独立资产：走下载队列（direct 引擎 + 逐跳 SSRF 校验）
+  ipcMain.handle(IPC.assetCover, (_e, payload: unknown) => {
+    const { parseTaskId } = z.object({ parseTaskId: z.string().min(1) }).parse(payload);
+    return taskManager.enqueueCoverAsset(parseTaskId);
+  });
+
+  // 保存文案为 TXT：内容由渲染层组装，主进程负责落盘（downloadDir/texts/）
+  ipcMain.handle(IPC.assetSaveText, (_e, payload: unknown) => {
+    const { title, content } = z
+      .object({ title: z.string().min(1).max(300), content: z.string().max(200000) })
+      .parse(payload);
+    const dir = path.join(path.resolve(getSettings().downloadDir), 'texts');
+    fs.mkdirSync(dir, { recursive: true });
+    const stamp = new Date()
+      .toISOString()
+      .replace(/[-:]/g, '')
+      .replace(/\..+$/, '')
+      .replace('T', '-');
+    const file = path.join(dir, `${sanitizeSegment(title, 80)}-${stamp}.txt`);
+    fs.writeFileSync(file, content, 'utf-8');
+    return { ok: true, path: file };
+  });
+
+  // 命名模板实时预览（主进程为唯一实现，与落盘同名规则）
+  ipcMain.handle(IPC.namingPreview, (_e, payload: unknown) => {
+    const { template, vars } = z
+      .object({
+        template: z.string().min(1).max(500),
+        vars: z.object({
+          platform: z.string().max(60),
+          user_name: z.string().max(120),
+          content: z.string().max(200),
+          aweme_id: z.string().max(60).optional(),
+          quality: z.string().max(20).optional(),
+          extension: z.string().max(10)
+        })
+      })
+      .parse(payload);
+    return { path: renderRelativePath(template, vars) };
+  });
+
+  // 诊断自检：venv / ffmpeg / aria2 / 解析服务 / 嗅探桥 / 代理模式
+  ipcMain.handle(IPC.sysDiagnostics, async (): Promise<DiagnosticsReport> => {
+    const s = getSettings();
+    const items: DiagnosticsReport['items'] = [];
+    const venvPython = path.join(VENV_SCRIPTS_DIR, 'python.exe');
+    items.push({
+      key: 'venv',
+      label: 'yt-dlp 运行环境',
+      ok: fs.existsSync(venvPython),
+      detail: fs.existsSync(venvPython) ? venvPython : '未找到 venv 解释器',
+      hint: fs.existsSync(venvPython) ? undefined : '运行 scripts/setup-ytdlp.sh 安装'
+    });
+    const ffDir = ffmpegToolDir();
+    items.push({
+      key: 'ffmpeg',
+      label: 'FFmpeg（媒体处理）',
+      ok: !!ffDir,
+      detail: ffDir ?? 'vendor/ffmpeg 未就位',
+      hint: ffDir ? undefined : '媒体处理将不可用，其余功能不受影响'
+    });
+    const ariaDir = aria2ToolDir();
+    items.push({
+      key: 'aria2',
+      label: 'Aria2（可选引擎）',
+      ok: !!ariaDir,
+      detail: ariaDir ?? 'vendor/aria2 未就位',
+      hint: ariaDir ? undefined : '仅影响 aria2 引擎，其他引擎正常'
+    });
+    // 受信本地解析服务健康检查（固定配置 + token，不走通用校验器——《实施规范》§6）
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 1500);
+      const base = s.parseServiceUrl.replace(/\/+$/, '');
+      const res = await fetch(`${base}/health`, {
+        headers: { Authorization: `Bearer ${s.parseServiceToken}` },
+        signal: ctrl.signal
+      });
+      clearTimeout(t);
+      items.push({
+        key: 'parseService',
+        label: '本地解析服务',
+        ok: res.ok,
+        detail: `HTTP ${res.status}`,
+        hint: res.ok ? undefined : '抖音短链解析将走 yt-dlp 降级链'
+      });
+    } catch (e) {
+      items.push({
+        key: 'parseService',
+        label: '本地解析服务',
+        ok: false,
+        detail: e instanceof Error ? e.message : String(e),
+        hint: '服务未启动时不影响其他平台解析'
+      });
+    }
+    // 嗅探桥端口探测（本机环回，属受信通道）
+    items.push({
+      key: 'bridge',
+      label: '嗅探桥端口',
+      ok: await tcpProbe('127.0.0.1', 8722, 800),
+      detail: '127.0.0.1:8722',
+      hint: '未监听时浏览器嗅探功能不可用'
+    });
+    items.push({
+      key: 'proxy',
+      label: '代理模式',
+      ok: true,
+      detail:
+        s.proxyMode === 'manual' && s.proxyUrl
+          ? `手动：${s.proxyUrl.replace(/\/\/.*@/, '//***@')}`
+          : '跟随系统'
+    });
+    return { items, checkedAt: Date.now() };
+  });
+
+  // 打开外部站点（默认浏览器）：仅 http/https 且通过公网校验
+  ipcMain.handle(IPC.appOpenExternal, async (_e, payload: unknown) => {
+    const { url } = z.object({ url: z.string().min(8).max(2048) }).parse(payload);
+    const check = await validatePublicHttpUrl(url);
+    if (!check.ok) return { ok: false, error: `URL 校验未通过：${check.reason ?? 'unknown'}` };
+    await shell.openExternal(url);
+    return { ok: true };
+  });
+
+  // 失败任务重下：同参数重新入队
+  ipcMain.handle(IPC.downloadRedo, (_e, payload: unknown) => {
+    const { id } = z.object({ id: z.string().min(1) }).parse(payload);
+    return taskManager.redo(id);
+  });
+}
+
+/** 环回 TCP 探测（嗅探桥端口） */
+function tcpProbe(host: string, port: number, timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const sock = new net.Socket();
+    let settled = false;
+    const done = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      sock.destroy();
+      resolve(ok);
+    };
+    sock.setTimeout(timeoutMs);
+    sock.once('connect', () => done(true));
+    sock.once('timeout', () => done(false));
+    sock.once('error', () => done(false));
+    sock.connect(port, host);
+  });
+}
+
 export function registerIpc(): void {
   registerParserIpc();
   registerDownloadIpc();
@@ -312,4 +478,5 @@ export function registerIpc(): void {
   registerSubtitleIpc();
   registerAiIpc();
   registerAppIpc();
+  registerRound2Ipc();
 }

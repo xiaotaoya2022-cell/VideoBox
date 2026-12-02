@@ -58,6 +58,30 @@ describe('isBlockedIp', () => {
   it('拒绝无法识别的字符串', () => {
     expect(isBlockedIp('not-an-ip')).toBe(true);
   });
+
+  // E2E 唯一钩子契约（DECISIONS D38/D39）：默认拦截一切环回；
+  // VIDEOBOX_E2E_ALLOW_LOOPBACK=1 仅放行环回 IP 字面量，hostname 'localhost' 依旧被拦。
+  it('默认拦截环回（钩子未开启）', () => {
+    const prev = process.env.VIDEOBOX_E2E_ALLOW_LOOPBACK;
+    delete process.env.VIDEOBOX_E2E_ALLOW_LOOPBACK;
+    try {
+      expect(isBlockedIp('127.0.0.1')).toBe(true);
+      expect(isBlockedIp('::1')).toBe(true);
+    } finally {
+      if (prev !== undefined) process.env.VIDEOBOX_E2E_ALLOW_LOOPBACK = prev;
+    }
+  });
+
+  it('钩子开启仅放行环回 IP，其余保留地址仍拦截', () => {
+    process.env.VIDEOBOX_E2E_ALLOW_LOOPBACK = '1';
+    try {
+      expect(isBlockedIp('127.0.0.1')).toBe(false);
+      expect(isBlockedIp('10.1.2.3')).toBe(true);
+      expect(isBlockedIp('169.254.169.254')).toBe(true);
+    } finally {
+      delete process.env.VIDEOBOX_E2E_ALLOW_LOOPBACK;
+    }
+  });
 });
 
 describe('validatePublicHttpUrl', () => {

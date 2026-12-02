@@ -26,6 +26,8 @@ export interface ParseResult {
   durationSec?: number;
   uploader?: string;
   videoId?: string;
+  /** 内容简介/文案（yt-dlp meta 透传，保存文案 TXT 用） */
+  description?: string;
   variants: Variant[];
 }
 
@@ -85,6 +87,8 @@ export interface AppSettings {
   parseServiceUrl: string;
   parseServiceToken: string;
   uiLang: string;
+  /** 界面主题：dark 默认（见 DECISIONS#18） */
+  uiTheme: 'dark' | 'light';
   cookies: Record<string, string>; // domain -> cookie string（M2 起 UI 可编辑）
   // M6：AI/转写（全部用户自配 Key，费用用户承担）
   whisperModel: string; // base|small|medium
@@ -130,7 +134,14 @@ export const IPC = {
   mediaUpdate: 'media:update',
   subtitleDanmaku: 'subtitle:danmaku',
   transcribeRun: 'transcribe:run',
-  aiChat: 'ai:chat'
+  aiChat: 'ai:chat',
+  // 第二轮：资产/诊断/命名预览/外链/重下
+  assetCover: 'asset:cover',
+  assetSaveText: 'asset:saveText',
+  namingPreview: 'naming:preview',
+  sysDiagnostics: 'sys:diagnostics',
+  appOpenExternal: 'app:openExternal',
+  downloadRedo: 'download:redo'
 } as const;
 
 export type MediaOpName =
@@ -170,4 +181,26 @@ export interface TranscribeResult {
   segments: Array<{ start: number; end: number; text: string }>;
   provider: 'local' | 'cloud';
   language?: string;
+}
+
+/** sys:diagnostics 自检结果（设置页诊断域） */
+export interface DiagnosticsReport {
+  items: Array<{
+    key: string;
+    label: string;
+    ok: boolean;
+    detail: string;
+    hint?: string;
+  }>;
+  checkedAt: number;
+}
+
+/** naming:preview 请求样例变量 */
+export interface NamingPreviewVars {
+  platform: string;
+  user_name: string;
+  content: string;
+  aweme_id?: string;
+  quality?: string;
+  extension: string;
 }

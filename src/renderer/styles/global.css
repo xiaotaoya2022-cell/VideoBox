@@ -1,0 +1,229 @@
+/* VideoBox 全局样式（DECISIONS D18/D21/D22）
+   颜色经 CSS 变量随主题切换；页面代码不出现裸色值。 */
+
+:root {
+  --vb-motion-in: 200ms cubic-bezier(0.2, 0.6, 0.2, 1);
+  --vb-font-mono: 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
+}
+
+:root[data-vb-theme='dark'] {
+  --vb-bg: #141722;
+  --vb-panel: #1b1f2e;
+  --vb-panel-2: #20253a;
+  --vb-border: #272e4b;
+  --vb-text: #e7eaf6;
+  --vb-text-2: #a7aeca;
+  --vb-text-3: #7c84a6;
+  --vb-accent: #6c7bff;
+  --vb-accent-soft: rgba(108, 123, 255, 0.14);
+  --vb-ok: #3fbf7f;
+  --vb-warn: #e8a33d;
+  --vb-err: #f05b5b;
+  --vb-scroll: #3a4166;
+}
+
+:root[data-vb-theme='light'] {
+  --vb-bg: #f4f5f9;
+  --vb-panel: #ffffff;
+  --vb-panel-2: #f7f8fc;
+  --vb-border: #e4e7f0;
+  --vb-text: #23273a;
+  --vb-text-2: #5b6178;
+  --vb-text-3: #9aa0b5;
+  --vb-accent: #6c7bff;
+  --vb-accent-soft: rgba(108, 123, 255, 0.1);
+  --vb-ok: #2ea36b;
+  --vb-warn: #d08a1f;
+  --vb-err: #d94545;
+  --vb-scroll: #c9cddc;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--vb-bg);
+  color: var(--vb-text);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+/* 细滚动条（暗/亮主题各自适配） */
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--vb-scroll);
+  border-radius: 4px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--vb-accent);
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ---------- 动效语言（仅三种） ---------- */
+@keyframes vb-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes vb-slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes vb-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.vb-fade {
+  animation: vb-fade-in var(--vb-motion-in) both;
+}
+.vb-rise {
+  animation: vb-slide-up var(--vb-motion-in) both;
+}
+.vb-pulse {
+  animation: vb-pulse 1.4s ease-in-out infinite;
+}
+
+/* ---------- 通用小件 ---------- */
+.vb-page {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 24px 28px 40px;
+}
+
+.vb-page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.vb-page-title {
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 28px;
+  color: var(--vb-text);
+  margin: 0;
+}
+
+.vb-page-sub {
+  font-size: 13px;
+  color: var(--vb-text-2);
+  margin: 4px 0 0;
+}
+
+.vb-panel {
+  background: var(--vb-panel);
+  border: 1px solid var(--vb-border);
+  border-radius: 10px;
+  padding: 20px;
+}
+
+.vb-panel + .vb-panel {
+  margin-top: 16px;
+}
+
+.vb-panel-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--vb-text);
+  margin: 0 0 12px;
+}
+
+.vb-text-2 {
+  color: var(--vb-text-2);
+}
+.vb-text-3 {
+  color: var(--vb-text-3);
+}
+.vb-mono {
+  font-family: var(--vb-font-mono);
+  font-size: 12px;
+}
+
+/* 状态圆点 */
+.vb-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--vb-text-3);
+}
+.vb-dot.ok {
+  background: var(--vb-ok);
+}
+.vb-dot.warn {
+  background: var(--vb-warn);
+}
+.vb-dot.err {
+  background: var(--vb-err);
+}
+.vb-dot.live {
+  animation: vb-pulse 1.4s ease-in-out infinite;
+}
+
+/* 顶部工具栏 */
+.vb-topbar {
+  height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--vb-border);
+  background: var(--vb-bg);
+  flex: none;
+}
+
+.vb-topbar-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 15px;
+  color: var(--vb-text);
+}
+
+/* 侧边导航分组标题 */
+.vb-sider {
+  border-right: 1px solid var(--vb-border);
+  background: var(--vb-bg);
+}
+
+/* 键盘焦点可见性（可访问性 V 维度） */
+:focus-visible {
+  outline: 2px solid var(--vb-accent);
+  outline-offset: 1px;
+}
+
+/* 减少动效偏好（系统级无障碍） */
+@media (prefers-reduced-motion: reduce) {
+  .vb-fade,
+  .vb-rise,
+  .vb-pulse {
+    animation: none !important;
+  }
+}

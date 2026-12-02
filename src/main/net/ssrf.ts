@@ -127,9 +127,18 @@ export function isBlockedIpv6(ip: string): boolean {
 }
 
 export function isBlockedIp(ip: string): boolean {
+  // 测试唯一钩子（DECISIONS#36）：VIDEOBOX_E2E_ALLOW_LOOPBACK=1 时仅放行环回地址，
+  // 供本地 fixture 自动化走查；默认关闭，其余保留段（私有/链路本地/CGNAT…）不受影响。
+  if (process.env.VIDEOBOX_E2E_ALLOW_LOOPBACK === '1' && isLoopbackIp(ip)) return false;
   if (net.isIPv4(ip)) return isBlockedIpv4(ip);
   if (net.isIPv6(ip)) return isBlockedIpv6(ip);
   return true; // 无法识别的一律拒绝
+}
+
+function isLoopbackIp(ip: string): boolean {
+  if (ip === '127.0.0.1' || ip === '::1') return true;
+  if (net.isIPv4(ip)) return ip.startsWith('127.');
+  return false;
 }
 
 /**

@@ -24,6 +24,7 @@ export function defaultSettings(): AppSettings {
     parseServiceUrl: 'http://127.0.0.1:8721',
     parseServiceToken: 'videobox-local',
     uiLang: 'zh-CN',
+    uiTheme: 'dark',
     cookies: {},
     whisperModel: 'base',
     asrCloudBaseUrl: '',

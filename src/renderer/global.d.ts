@@ -1,4 +1,10 @@
-import type { DownloadTaskRow, ParseTaskRow } from '../shared/types';
+import type {
+  AppSettings,
+  DiagnosticsReport,
+  DownloadTaskRow,
+  NamingPreviewVars,
+  ParseTaskRow
+} from '../shared/types';
 
 export interface VideoBoxApi {
   parse(url: string): Promise<{ task: ParseTaskRow; result?: ParseResult; error?: string }>;
@@ -59,6 +65,14 @@ export interface VideoBoxApi {
     language?: string;
   }): Promise<{ text?: string; segments?: Array<{ start: number; end: number; text: string }>; provider?: string; language?: string; error?: string }>;
   aiChat(messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>): Promise<{ text?: string; error?: string }>;
+  // 第二轮新增
+  saveCoverAsset(parseTaskId: string): Promise<DownloadTaskRow | { error: string }>;
+  saveTextAsset(req: { title: string; content: string }): Promise<{ ok: boolean; path?: string }>;
+  namingPreview(template: string, vars: NamingPreviewVars): Promise<{ path: string }>;
+  diagnostics(): Promise<DiagnosticsReport>;
+  openExternal(url: string): Promise<{ ok: boolean; error?: string }>;
+  redo(id: string): Promise<DownloadTaskRow | { error: string }>;
+  listParseHistory(): Promise<ParseTaskRow[]>;
 }
 
 declare global {

@@ -20,6 +20,7 @@ export interface BridgeMetaEvent {
   durationSec?: number;
   uploader?: string;
   videoId?: string;
+  description?: string;
   variants: Variant[];
 }
 

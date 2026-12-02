@@ -148,6 +148,7 @@ def cmd_parse(args):
         "durationSec": info.get("duration"),
         "uploader": info.get("uploader") or info.get("channel") or info.get("uploader_id"),
         "videoId": info.get("id"),
+        "description": (info.get("description") or info.get("summary") or ""),
         "variants": build_variants(info),
     }
     emit(meta)

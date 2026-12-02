@@ -93,6 +93,7 @@ async function tryYtdlp(url: string, ctx: ParseCtx, bridgeOpts: BridgeOptions): 
       durationSec: meta.durationSec,
       uploader: meta.uploader,
       videoId: meta.videoId,
+      description: meta.description || undefined,
       variants: meta.variants
     };
   } catch (e) {

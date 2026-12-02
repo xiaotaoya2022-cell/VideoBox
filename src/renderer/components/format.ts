@@ -48,3 +48,9 @@ export const STATUS_LABEL: Record<string, string> = {
 export function statusIsTerminal(row: DownloadTaskRow): boolean {
   return row.status === 'done' || row.status === 'failed' || row.status === 'canceled';
 }
+
+/** 任务/错误联合类型守卫：任务行必有 id（第二轮资产/重下动作共用） */
+export function isTaskError(res: DownloadTaskRow | { error: string }): res is { error: string } {
+  return (res as DownloadTaskRow).id === undefined;
+}
+

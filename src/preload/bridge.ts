@@ -69,6 +69,27 @@ export interface VideoBoxApi {
     language?: string;
   }): Promise<(TranscribeResult & { error?: never }) | { error: string }>;
   aiChat(messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>): Promise<{ text?: string; error?: string }>;
+  // 第二轮新增（DECISIONS D25/D28/D31/D35）
+  saveCoverAsset(parseTaskId: string): Promise<DownloadTaskRow | { error: string }>;
+  saveTextAsset(req: { title: string; content: string }): Promise<{ ok: boolean; path?: string }>;
+  namingPreview(
+    template: string,
+    vars: {
+      platform: string;
+      user_name: string;
+      content: string;
+      aweme_id?: string;
+      quality?: string;
+      extension: string;
+    }
+  ): Promise<{ path: string }>;
+  diagnostics(): Promise<{
+    items: Array<{ key: string; label: string; ok: boolean; detail: string; hint?: string }>;
+    checkedAt: number;
+  }>;
+  openExternal(url: string): Promise<{ ok: boolean; error?: string }>;
+  redo(id: string): Promise<DownloadTaskRow | { error: string }>;
+  listParseHistory(): Promise<ParseTaskRow[]>;
 }
 
 const api: VideoBoxApi = {
@@ -119,7 +140,15 @@ const api: VideoBoxApi = {
   },
   danmaku: (url) => ipcRenderer.invoke('subtitle:danmaku', { url }),
   transcribe: (req) => ipcRenderer.invoke('transcribe:run', req),
-  aiChat: (messages) => ipcRenderer.invoke('ai:chat', { messages })
+  aiChat: (messages) => ipcRenderer.invoke('ai:chat', { messages }),
+  // 第二轮新增
+  saveCoverAsset: (parseTaskId) => ipcRenderer.invoke('asset:cover', { parseTaskId }),
+  saveTextAsset: (req) => ipcRenderer.invoke('asset:saveText', req),
+  namingPreview: (template, vars) => ipcRenderer.invoke('naming:preview', { template, vars }),
+  diagnostics: () => ipcRenderer.invoke('sys:diagnostics'),
+  openExternal: (url) => ipcRenderer.invoke('app:openExternal', { url }),
+  redo: (id) => ipcRenderer.invoke('download:redo', { id }),
+  listParseHistory: () => ipcRenderer.invoke('parser:history')
 };
 
 contextBridge.exposeInMainWorld('videobox', api);
