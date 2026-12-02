@@ -58,3 +58,14 @@
   - 暂停/续传：1080p 4.1MB 处暂停→恢复→完成
   - 媒体：lavfi 样例 trim E2E；转写：TTS 中文样例 faster-whisper 关键词命中；LLM：本地 mock OpenAI 兼容链路
   - 本地桥：正路径 200（pair/cookies/sniffed）+ 负路径 401/400（无 token/错 token/伪造 Origin/ftp URL）
+
+## 第二轮：全自主设计·开发·走查冲刺（2026-12-03）
+
+> 授权与范围见 `specs/第二轮-UI走查冲刺.md`；决策 D18-D43 见 `docs/DECISIONS.md`；走查详情见 `docs/UI_WALKTHROUGH_REPORT.md`。
+
+- [x] R-1 设计系统与五页 IA 重做：双主题令牌系统（dark 默认）、分组导航 + PageContainer（1120 栅格）、全局工具条（网络胶囊/目录/主题）、StatusTag 等共享组件
+- [x] R-2 清单 B 能力版图逐项决策与落地：输入容错整段消化 / 产物矩阵（复制直链·封面·文案）/ 解析透明度卡 / 任务双状态机+重下 / 类型分面+解析记录 / 媒体三段式工作台+操作预设 / 命名闭环（chips+预览+恢复默认）/ 设置分域+诊断面板 / 粘贴文本 AI 入口 / SSRF 保持+测试钩子（D24-D37）
+- [x] R-3 走查基建：fixture-server（127.0.0.1:8723 lavfi 样例+Range）、UI_CASES.md 用例册（A2+B12+工程验收 C4）、ui-walkthrough.mjs（playwright-core CDP 附着真实应用）
+- [x] R-4 真实 UI 走查执行：**阶段 A 2/2（blocked_ip/blocked_hostname）+ 阶段 B 12/12（含 B3 新产物文件证据、B6 真实设置页 LLM mock 全链路）**；发现并修复 5 个问题（P1 settingsSchema 静默剥离 AI 字段 / P2 表单定位错位 / P3 B3 陈旧行与 30s 轮询窗 / P4 命名模板跨运行残留 / P5 waitForFunction 参数误用），修复后复跑全绿
+- [x] R-5 走查期间踩坑固化为决策：D41 文件快照防陈旧证据法 / D42 A 阶段唯一 query 隔离解析缓存 / D43 设置 schema 与表单字段对齐原则
+- [x] R-6 收尾：build 零 error / vitest 全绿 / smoke 通过 / NSIS 重打 / UI_WALKTHROUGH_REPORT.md 产出 / 截图证据入库

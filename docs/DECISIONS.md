@@ -65,3 +65,6 @@
 | 38 | 走查方法 | playwright-core `connectOverCDP` 附着 `npx electron . --remote-debugging-port=9222` 的内置 Chromium，像用户一样点击输入；证据 = 截图（docs/ui-walkthrough/）+ DOM 断言 + 文件证据（产物存在/ffprobe）；用例入册 docs/UI_CASES.md |
 | 39 | 本地 fixture | 外网不稳时走本地 fixture：`scripts/fixture-server.mjs` 于 127.0.0.1:8723 托管 ffmpeg lavfi 生成样例 mp4/封面 jpg；配合 D36 钩子让解析/下载全链路可离线复现；负路径用例（钩子关闭时访问 127.0.0.1 被拒）同时入册验证安全验收 |
 | 40 | 转写实测范围 | UI 走查覆盖转写页全部状态与粘贴文本→AI 总结链路（LLM 用本地 mock 钩子）；本地 whisper 真实转写第一轮已 E2E 验证（模型重下载耗时不稳定），本轮不重复实测，标记 covered-by-prior |
+| 41 | B3 文件证据的防陈旧方法 | "下载目录 5 分钟内出现产物"会同时漏报（引擎链 ytdlp→direct 回退 >30s）与误报（上一轮运行 3 分钟内的旧产物）。改为**点击前快照下载目录文件集，断言"点击后新出现"的产物**，轮询窗 120s；DOM 行状态仅作截图佐证不作硬断言 |
+| 42 | A 阶段与解析缓存的隔离 | 解析缓存（10min）会让"钩子开启运行刚成功解析过的 URL"在钩子关闭的 A 阶段命中缓存直接出成功卡，SSRF 门根本不触发（实测踩中）。A 阶段所有用例 URL **追加唯一 query**（`?_a=<ts>`）保证缓存必未命中、门必当场触发；fixture 对 query 不敏感，行为不受影响 |
+| 43 | 设置 IPC schema 的完整性原则 | `settingsSet` 的 zod schema 必须与前端表单字段**逐字段对齐**：zod `parse()` 默认剥离未知键，漏一个字段=该字段静默丢存无任何报错（B6 根因）。已补齐 AI 相关 7 字段并以单测固化"未声明字段被剥离"这一行为本身作为警示 |
