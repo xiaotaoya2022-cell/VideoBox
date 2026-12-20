@@ -5,6 +5,7 @@
  */
 import { DEFAULT_UA, directEngine, httpErrMsg } from './direct';
 import { douyinParse, DouyinServiceError } from './douyinApi/client';
+import { douyinMobileParse } from './douyinMobile';
 import { bridgeParse, BridgeError, type BridgeOptions } from './ytdlp/bridge';
 import type { Engine, ParseCtx } from './types';
 import type { ParseResult } from '../../shared/types';
@@ -47,12 +48,19 @@ export async function parseWithFallback(
   const errors: string[] = [];
 
   if (platform === 'douyin') {
-    // douyinApi → ytdlp 降级链
+    // 优先免 Cookie 移动端分享页直解 → douyinApi → ytdlp 降级链
+    chain.push('douyinMobile');
+    try {
+      const result = await douyinMobileParse(url);
+      return { result, engineChain: chain, degraded: false };
+    } catch (e) {
+      errors.push(`douyinMobile: ${e instanceof Error ? e.message : String(e)}`);
+    }
     chain.push('douyinApi');
     if (douyinFn) {
       try {
         const result = await douyinFn(url);
-        return { result, engineChain: chain, degraded: false };
+        return { result, engineChain: chain, degraded: true };
       } catch (e) {
         errors.push(`douyinApi: ${e instanceof Error ? e.message : String(e)}`);
       }

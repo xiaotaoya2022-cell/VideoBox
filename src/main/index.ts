@@ -1,13 +1,28 @@
 /**
  * Electron 主进程入口：窗口、IPC 注册、服务装配。
  */
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, net, protocol } from 'electron';
+import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { pathToFileURL } from 'url';
 import { initDb, closeDb } from './services/db';
 import { registerIpc } from './ipc';
 import { taskManager, attachWindow } from './services/taskQueue';
-import { startBridge, stopBridge, bridgeToken, recentSniffed } from './services/bridge';
+import { startBridge, stopBridge, bridgeToken } from './services/bridge';
+import { getAppIcon } from './util/appIcon';
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'vbmedia',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      stream: true
+    }
+  }
+]);
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -37,6 +52,23 @@ if (!gotLock) {
 
   app.whenReady().then(() => {
     initDb();
+    // 安全本地媒体流协议（支持 Range 播放与本地图片/截帧预览）
+    protocol.handle('vbmedia', (request) => {
+      try {
+        const u = new URL(request.url);
+        const rawPath = u.searchParams.get('path') ?? '';
+        if (!rawPath) return new Response('Missing path', { status: 400 });
+        const abs = path.resolve(rawPath);
+        if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+          return new Response('Not found', { status: 404 });
+        }
+        return net.fetch(pathToFileURL(abs).toString(), {
+          headers: request.headers
+        });
+      } catch {
+        return new Response('Bad request', { status: 400 });
+      }
+    });
     registerIpc();
     createWindow();
     taskManager.recoverOnBoot();
@@ -271,16 +303,18 @@ async function runMediaE2E(): Promise<void> {
   app.exit(ok ? 0 : 1);
 }
 
-function createWindow(): void {  const preloadPath = path.join(__dirname, '..', 'preload', 'bridge.js');
+function createWindow(): void {
+  const preloadPath = path.join(__dirname, '..', 'preload', 'bridge.js');
   const rendererEntry = path.join(__dirname, '..', 'renderer', 'index.html');
   mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 820,
-    minWidth: 960,
-    minHeight: 600,
+    width: 1360,
+    height: 860,
+    minWidth: 1000,
+    minHeight: 640,
     title: 'VideoBox',
+    icon: getAppIcon(),
     autoHideMenuBar: true,
-    backgroundColor: '#f5f5f5',
+    backgroundColor: '#0e0f12',
     webPreferences: {
       preload: preloadPath,
       contextIsolation: true,

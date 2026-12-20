@@ -1,15 +1,15 @@
 {
   "name": "videobox",
   "productName": "VideoBox",
-  "version": "0.1.0",
-  "description": "多平台视频资源下载工具（DataTool 的开源替代，复刻其全部能力、仅排除会员/计费系统）",
+  "version": "2.0.0",
+  "description": "VideoBox 2.0 — 开源本地优先的多平台视频下载、AI 总结问答、字幕编辑与音视频处理桌面工作台",
   "main": "dist/main/index.js",
   "author": "VideoBox Contributors",
   "license": "MIT",
   "private": true,
   "repository": {
     "type": "git",
-    "url": "https://example.com/videobox/videobox.git"
+    "url": "https://github.com/xiaotaoya2022-cell/VideoBox.git"
   },
   "scripts": {
     "dev": "npm run build && electron .",

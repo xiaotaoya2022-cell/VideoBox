@@ -4,13 +4,15 @@ copyright: Copyright © 2026 VideoBox Contributors
 # v0.1 不含自动更新（electron-updater 未引入），禁用发布配置以免 update-info 步骤崩溃
 publish: null
 directories:
-  output: dist
+  output: release
   buildResources: build
 files:
   - dist/main/**/*
   - dist/preload/**/*
   - dist/renderer/**/*
   - dist/shared/**/*
+  - build/icon.png
+  - build/icon.ico
   - package.json
   - "!**/*.map"
 asar: true
@@ -19,6 +21,10 @@ asarUnpack:
 extraResources:
   - from: yt_bridge
     to: yt_bridge
+    filter:
+      - "**/*"
+  - from: whisper_bridge
+    to: whisper_bridge
     filter:
       - "**/*"
   - from: vendor/ffmpeg
@@ -30,6 +36,7 @@ extraResources:
     filter:
       - "*.exe"
 win:
+  icon: build/icon.ico
   target:
     - target: nsis
       arch:

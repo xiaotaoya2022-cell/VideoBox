@@ -140,13 +140,20 @@ function findVariant(parseTaskId: string | null, quality: string, url: string): 
   return hit ?? null;
 }
 
-function computeSavePath(result: ParseResult, variant: Variant): string {
+function computeSavePath(result: ParseResult, variant: Variant, batchIndex?: number): string {
   const s = settingsSnapshot();
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
   const vars = {
     platform: result.platform,
     user_name: result.uploader ?? 'unknown',
     content: result.title,
     aweme_id: result.videoId ?? '',
+    link_id: result.videoId ?? '',
+    date_published: result.uploadDate ?? '',
+    current_time: stamp,
+    index: batchIndex !== undefined ? String(batchIndex) : '',
     quality: variant.quality,
     extension: variant.ext
   };
@@ -737,7 +744,9 @@ class TaskManagerImpl {
       totalBytes: variant.sizeBytes ?? 0,
       speed: 0,
       eta: 0,
-      error: null
+      error: null,
+      coverUrl: result.coverUrl ?? null,
+      sourceUrl: result.canonicalUrl || pt.sourceUrl
     });
     emitTask(row);
     this.queue.push(row.id);
@@ -816,7 +825,9 @@ class TaskManagerImpl {
       totalBytes: 0,
       speed: 0,
       eta: 0,
-      error: null
+      error: null,
+      coverUrl: result.coverUrl ?? null,
+      sourceUrl: result.canonicalUrl
     });
     emitTask(row);
     this.queue.push(row.id);

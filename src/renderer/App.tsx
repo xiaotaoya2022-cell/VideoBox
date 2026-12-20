@@ -1,170 +1,52 @@
 /**
- * 全局布局（DECISIONS D19/D20/D35）：
- * 左侧分组导航（下载 / 工作台 / 系统）+ 顶部工具栏（网络状态、打开下载目录、主题切换）。
+ * VideoBox 2.0 根装配（Spatial Glass · 选型 01 空间悬浮舱）：
+ * 无传统固定侧栏，采用流动极光底板 + 顶部融合栏与交互「灵动岛」+ 全幅沉浸工作区 + 底部弹簧悬浮 Dock + 全局 Ctrl+K 命令面板。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Layout, Menu, Tooltip, Typography } from 'antd';
-import {
-  BgColorsOutlined,
-  DownloadOutlined,
-  FolderOpenOutlined,
-  HomeOutlined,
-  RobotOutlined,
-  ScissorOutlined,
-  SettingOutlined,
-  UnorderedListOutlined
-} from '@ant-design/icons';
-import HomePage from './pages/Home';
-import TasksPage from './pages/Tasks';
-import SettingsPage from './pages/Settings';
-import MediaPage from './pages/Media';
-import AiPage from './pages/Ai';
-import { useTheme, BRAND } from './theme';
-import type { DiagnosticsReport } from '../shared/types';
-
-const { Sider, Content } = Layout;
-
-type PageKey = 'home' | 'tasks' | 'media' | 'ai' | 'settings';
-
-const NET_POLL_MS = 30000;
+import { useState } from 'react';
+import { useAppStore } from './theme';
+import { SpatialCommandPalette, SpatialDock, SpatialTopBar } from './components/SpatialChrome';
+import HomeSpace from './pages/HomeSpace';
+import DownloaderSpace from './pages/DownloaderSpace';
+import CopywritingSpace from './pages/CopywritingSpace';
+import SummarySpace from './pages/SummarySpace';
+import SubtitleSpace from './pages/SubtitleSpace';
+import AvToolsSpace from './pages/AvToolsSpace';
+import ImageToolsSpace from './pages/ImageToolsSpace';
+import SettingsSpace from './pages/SettingsSpace';
 
 export default function App() {
-  const [page, setPage] = useState<PageKey>('home');
-  const { mode, setMode } = useTheme();
-  const [diag, setDiag] = useState<DiagnosticsReport | null>(null);
-
-  // 网络状态灯：周期性诊断本地解析服务（D35）。失败不打扰用户，灯变红即可。
-  const refreshDiag = useCallback(() => {
-    window.videobox
-      .diagnostics()
-      .then(setDiag)
-      .catch(() => setDiag(null));
-  }, []);
-
-  useEffect(() => {
-    refreshDiag();
-    const t = setInterval(refreshDiag, NET_POLL_MS);
-    return () => clearInterval(t);
-  }, [refreshDiag]);
-
-  const items = useMemo(
-    () => [
-      {
-        type: 'group' as const,
-        label: '下载',
-        children: [
-          { key: 'home', icon: <HomeOutlined />, label: '解析下载' },
-          { key: 'tasks', icon: <UnorderedListOutlined />, label: '任务中心' }
-        ]
-      },
-      {
-        type: 'group' as const,
-        label: '工作台',
-        children: [
-          { key: 'media', icon: <ScissorOutlined />, label: '媒体处理' },
-          { key: 'ai', icon: <RobotOutlined />, label: '转写 / AI' }
-        ]
-      },
-      {
-        type: 'group' as const,
-        label: '系统',
-        children: [{ key: 'settings', icon: <SettingOutlined />, label: '设置' }]
-      }
-    ],
-    []
-  );
-
-  // 网络灯判定：本地解析服务可达 = 绿；不可达 = 红；未知 = 灰
-  const netItem = diag?.items.find((i) => i.key === 'parseService');
-  const netDot = !diag ? '' : netItem?.ok ? 'ok' : 'err';
-  const netLabel = !diag ? '检测中…' : netItem?.ok ? '服务在线' : '服务离线';
-  const netTip = diag
-    ? diag.items.map((i) => `${i.ok ? '✓' : '✗'} ${i.label}：${i.detail}`).join('\n')
-    : '诊断不可用';
-
-  const openDownloadDir = () => {
-    void window.videobox.getSettings().then((s) => window.videobox.openPath(s.downloadDir));
-  };
+  const { space } = useAppStore();
+  const [cmdOpen, setCmdOpen] = useState(false);
 
   return (
-    <Layout style={{ height: '100vh', flexDirection: 'row' }}>
-      <Sider width={196} className="vb-sider" collapsedWidth={64} trigger={null}>
-        <div
-          style={{
-            height: 52,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 8,
-            borderBottom: '1px solid var(--vb-border)',
-            flex: 'none'
-          }}
-        >
-          <DownloadOutlined style={{ fontSize: 20, color: BRAND.primary }} />
-          <Typography.Title level={5} style={{ margin: 0 }}>
-            VideoBox
-          </Typography.Title>
-        </div>
-        <Menu
-          mode="inline"
-          selectedKeys={[page]}
-          items={items}
-          onClick={(e) => setPage(e.key as PageKey)}
-          style={{ borderInlineEnd: 'none', marginTop: 8, background: 'transparent' }}
-        />
-      </Sider>
-      <Layout style={{ flexDirection: 'column', minWidth: 0 }}>
-        <div className="vb-topbar">
-          <div className="vb-topbar-brand">
-            <span style={{ color: 'var(--vb-text-3)', fontSize: 13 }}>
-              {page === 'home' && '解析下载'}
-              {page === 'tasks' && '任务中心'}
-              {page === 'media' && '媒体处理'}
-              {page === 'ai' && '转写 / AI'}
-              {page === 'settings' && '设置'}
-            </span>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <Tooltip title={<pre style={{ margin: 0, fontSize: 12 }}>{netTip}</pre>}>
-              <div
-                data-testid="net-pill"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '2px 10px',
-                  borderRadius: 999,
-                  background: 'var(--vb-accent-soft)',
-                  fontSize: 12,
-                  color: 'var(--vb-text-2)',
-                  cursor: 'default'
-                }}
-              >
-                <span className={`vb-dot ${netDot} ${netDot === 'ok' ? 'live' : ''}`} />
-                {netLabel}
-              </div>
-            </Tooltip>
-            <FolderOpenOutlined
-              title="打开下载目录"
-              onClick={openDownloadDir}
-              style={{ fontSize: 16, color: 'var(--vb-text-2)', cursor: 'pointer' }}
-            />
-            <BgColorsOutlined
-              title={mode === 'dark' ? '切换到亮色' : '切换到暗色'}
-              data-testid="theme-toggle"
-              onClick={() => setMode(mode === 'dark' ? 'light' : 'dark')}
-              style={{ fontSize: 16, color: 'var(--vb-text-2)', cursor: 'pointer' }}
-            />
-          </div>
-        </div>
-        <Content style={{ overflow: 'auto', background: 'var(--vb-bg)' }}>
-          {page === 'home' && <HomePage />}
-          {page === 'tasks' && <TasksPage />}
-          {page === 'media' && <MediaPage />}
-          {page === 'ai' && <AiPage />}
-          {page === 'settings' && <SettingsPage />}
-        </Content>
-      </Layout>
-    </Layout>
+    <div className="sg-shell">
+      {/* 流动极光底板 */}
+      <div className="sg-aura-canvas" aria-hidden="true">
+        <div className="sg-orb sg-orb-1" />
+        <div className="sg-orb sg-orb-2" />
+        <div className="sg-orb sg-orb-3" />
+      </div>
+
+      {/* 顶部融合工具条 + 交互灵动岛 */}
+      <SpatialTopBar onOpenCmd={() => setCmdOpen(true)} />
+
+      {/* 8 大空间主舞台 */}
+      <main className="sg-stage">
+        {space === 'home' && <HomeSpace />}
+        {space === 'downloader' && <DownloaderSpace />}
+        {space === 'copywriting' && <CopywritingSpace />}
+        {space === 'summary' && <SummarySpace />}
+        {space === 'subtitle' && <SubtitleSpace />}
+        {space === 'avtools' && <AvToolsSpace />}
+        {space === 'imagetools' && <ImageToolsSpace />}
+        {space === 'settings' && <SettingsSpace />}
+      </main>
+
+      {/* 底部弹簧悬浮 Dock */}
+      <SpatialDock />
+
+      {/* 全局 Ctrl+K 命令面板 */}
+      <SpatialCommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} />
+    </div>
   );
 }

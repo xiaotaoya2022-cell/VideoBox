@@ -25,6 +25,36 @@ export function recentSniffed(): SniffedMedia[] {
   return sniffed.slice(-50);
 }
 
+/** 供内置嗅探浏览器直接写入嗅探队列并广播到渲染进程 */
+export function recordSniffedExternal(entry: {
+  url: string;
+  contentType?: string;
+  contentLength?: number;
+  referer?: string;
+}): void {
+  if (!safeUrlForDisplay(entry.url)) return;
+  let host = '';
+  try {
+    host = new URL(entry.url).hostname;
+  } catch {
+    return;
+  }
+  const existing = sniffed.findIndex((s) => s.url === entry.url);
+  if (existing >= 0) sniffed.splice(existing, 1);
+  sniffed.push({
+    url: entry.url.slice(0, 2048),
+    contentType: entry.contentType ? entry.contentType.slice(0, 120) : undefined,
+    contentLength: entry.contentLength,
+    referer: entry.referer ? entry.referer.slice(0, 2048) : undefined,
+    host: host.slice(0, 200),
+    ts: Date.now()
+  });
+  if (sniffed.length > MAX_SNIFFED) sniffed.splice(0, sniffed.length - MAX_SNIFFED);
+  for (const w of BrowserWindow.getAllWindows()) {
+    if (!w.isDestroyed()) w.webContents.send(IPC.sniffedUpdate, recentSniffed());
+  }
+}
+
 let server: http.Server | null = null;
 let token = '';
 

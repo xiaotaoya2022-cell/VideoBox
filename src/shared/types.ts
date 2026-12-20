@@ -26,9 +26,21 @@ export interface ParseResult {
   durationSec?: number;
   uploader?: string;
   videoId?: string;
+  /** 发布日期 YYYY-MM-DD */
+  uploadDate?: string;
   /** 内容简介/文案（yt-dlp meta 透传，保存文案 TXT 用） */
   description?: string;
   variants: Variant[];
+}
+
+export interface FlatEntry {
+  url: string;
+  title: string;
+  durationSec?: number;
+  uploader?: string;
+  coverUrl?: string;
+  platform?: string;
+  videoId?: string;
 }
 
 export type ParseTaskStatus = 'pending' | 'parsing' | 'done' | 'failed';
@@ -61,7 +73,7 @@ export interface DownloadTaskRow {
   variantUrl: string;
   title: string;
   savePath: string;
-  fileType: string; // video|audio|image|cover|subtitle
+  fileType: string; // video|audio|image|cover|subtitle|text
   status: DownloadTaskStatus;
   progress: number; // 0-100
   downloadedBytes: number;
@@ -69,8 +81,42 @@ export interface DownloadTaskRow {
   speed: number; // bytes/s
   eta: number; // seconds
   error: string | null;
+  coverUrl?: string | null;
+  sourceUrl?: string | null;
+  startedAt?: number | null;
+  finishedAt?: number | null;
   createdAt: number;
   updatedAt: number;
+}
+
+export type ProxyMode = 'none' | 'system' | 'http' | 'socks5' | 'manual';
+
+export interface ProviderCredential {
+  enabled: boolean;
+  baseUrl?: string;
+  apiKey?: string;
+  accessKeyId?: string;
+  accessKeySecret?: string;
+  region?: string;
+  model?: string;
+  extra?: Record<string, string>;
+}
+
+export interface ProvidersConfig {
+  aliyun: ProviderCredential;
+  volcengine: ProviderCredential;
+  openai: ProviderCredential;
+  gemini: ProviderCredential;
+  deepseek: ProviderCredential;
+  claude: ProviderCredential;
+  ollama: ProviderCredential;
+}
+
+export interface DockNavItemConfig {
+  id: string;
+  visible: boolean;
+  order: number;
+  subItems?: Record<string, boolean>;
 }
 
 export interface AppSettings {
@@ -79,34 +125,186 @@ export interface AppSettings {
   maxDownloadQueue: number;
   chunkConcurrency: number;
   namingTemplate: string;
-  proxyMode: 'system' | 'manual';
+  proxyMode: ProxyMode;
   proxyUrl: string;
-  /** M2-5 分流开关：关闭某分组的 manual 代理（默认开） */
+  /** 分流开关：关闭某分组的手动代理（默认开） */
   proxyDomestic: boolean;
   proxyInternational: boolean;
   parseServiceUrl: string;
   parseServiceToken: string;
-  uiLang: string;
-  /** 界面主题：dark 默认（见 DECISIONS#18） */
+  uiLang: 'zh-CN' | 'en-US' | string;
+  /** 界面主题：dark 默认，light 同步精细调校 */
   uiTheme: 'dark' | 'light';
-  cookies: Record<string, string>; // domain -> cookie string（M2 起 UI 可编辑）
-  // M6：AI/转写（全部用户自配 Key，费用用户承担）
-  whisperModel: string; // base|small|medium
+  cookies: Record<string, string>;
+  // AI / 转写配置（全部用户自配 Key，本地加密存储）
+  whisperModel: string; // tiny|base|small|medium|large-v3
   asrCloudBaseUrl: string;
   asrCloudApiKey: string;
   asrCloudModel: string;
   llmBaseUrl: string;
   llmApiKey: string;
   llmModel: string;
+  activeLlmProvider?: string;
+  providers?: ProvidersConfig;
+  dockConfig?: DockNavItemConfig[];
 }
 
 export const DEFAULT_NAMING_TEMPLATE = '{platform}/{user_name}-{content}.{ext}';
 
+export interface PromptTemplateRow {
+  id: string;
+  name: string;
+  description: string;
+  content: string;
+  isSystem: boolean;
+  isDefault: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface TranscriptSegment {
+  start: number;
+  end: number;
+  text: string;
+  speaker?: string;
+}
+
+export interface SummaryChatItem {
+  role: 'user' | 'assistant';
+  content: string;
+  ts: number;
+}
+
+export interface SummaryRecordRow {
+  id: string;
+  title: string;
+  sourceType: 'url' | 'file' | 'text';
+  sourceRef: string;
+  videoPath: string | null;
+  coverUrl: string | null;
+  platform: string | null;
+  durationSec: number;
+  transcript: TranscriptSegment[];
+  rawText: string;
+  summaryMd: string;
+  promptId: string | null;
+  chat: SummaryChatItem[];
+  status: 'pending' | 'processing' | 'done' | 'failed';
+  error: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SubtitleCue {
+  id: string;
+  start: number; // seconds
+  end: number; // seconds
+  text: string;
+  translation?: string;
+}
+
+export interface SubtitleStyle {
+  fontSize: number;
+  primaryColor: string;
+  translationColor: string;
+  outlineWidth: number;
+  marginBottom: number;
+  bilingual: boolean;
+}
+
+export interface SubtitleProjectRow {
+  id: string;
+  title: string;
+  mediaPath: string;
+  durationSec: number;
+  cues: SubtitleCue[];
+  style: SubtitleStyle;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CreatorVideoItem {
+  url: string;
+  title: string;
+  durationSec?: number;
+  coverUrl?: string;
+  status: 'idle' | 'queued' | 'running' | 'done' | 'failed';
+  transcriptText?: string;
+  error?: string;
+}
+
+export interface CreatorTaskRow {
+  id: string;
+  platform: string;
+  creatorUrl: string;
+  creatorName: string;
+  items: CreatorVideoItem[];
+  status: 'pending' | 'running' | 'done' | 'failed';
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type AiMediaKind =
+  | 'video_detext'
+  | 'video_erase'
+  | 'image_translate'
+  | 'image_erase'
+  | 'image_upscale'
+  | 'image_anime'
+  | 'image_local';
+
+export interface AiMediaTaskRow {
+  id: string;
+  kind: AiMediaKind;
+  title: string;
+  sourcePath: string;
+  outputPath: string | null;
+  params: Record<string, unknown>;
+  status: 'pending' | 'running' | 'done' | 'failed';
+  error: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface NetworkTestResult {
+  ipInfo: {
+    ip: string;
+    country: string;
+    city: string;
+    region: string;
+    asn: string;
+    isp: string;
+    org: string;
+    timezone: string;
+    loc: string;
+  } | null;
+  sites: Array<{
+    key: string;
+    name: string;
+    group: 'international' | 'domestic';
+    ok: boolean;
+    status: number;
+    latencyMs: number;
+    error?: string;
+  }>;
+  aria2Proxy: string;
+  checkedAt: number;
+}
+
+export interface BrowserCapturedItem {
+  url: string;
+  title: string;
+  coverUrl?: string;
+  platform: string;
+}
+
 export const IPC = {
   parserParse: 'parser:parse',
   parserHistory: 'parser:history',
+  parserListExtract: 'parser:listExtract',
   downloadCreate: 'download:create',
   downloadCreateBatch: 'download:createBatch',
+  downloadCreateDirect: 'download:createDirect',
   downloadList: 'download:list',
   downloadPause: 'download:pause',
   downloadResume: 'download:resume',
@@ -119,23 +317,59 @@ export const IPC = {
   settingsImportCookies: 'settings:importCookies',
   settingsExportCookies: 'settings:exportCookies',
   settingsClearCookies: 'settings:clearCookies',
+  settingsTestProvider: 'settings:testProvider',
+  networkTest: 'network:test',
   appOpenPath: 'app:openPath',
   appShowInFolder: 'app:showInFolder',
+  appChooseFiles: 'app:chooseFiles',
+  appReadTextFile: 'app:readTextFile',
+  appExportLogs: 'app:exportLogs',
   taskUpdate: 'task:update',
   parseUpdate: 'parse:update',
   sniffedUpdate: 'sniffed:update',
   bridgeInfo: 'bridge:info',
   bridgeSniffedList: 'bridge:sniffedList',
+  browserOpen: 'browser:open',
+  browserCaptureLinks: 'browser:captureLinks',
+  browserSyncCookies: 'browser:syncCookies',
+  browserCapturedEvent: 'browser:captured',
   mediaRun: 'media:run',
+  mediaRunPipeline: 'media:runPipeline',
   mediaList: 'media:list',
   mediaCancel: 'media:cancel',
   mediaChooseInput: 'media:chooseInput',
   mediaProbe: 'media:probe',
+  mediaWaveform: 'media:waveform',
+  mediaExtractFrame: 'media:extractFrame',
   mediaUpdate: 'media:update',
   subtitleDanmaku: 'subtitle:danmaku',
+  subtitleOfficial: 'subtitle:official',
+  subtitleSmartExtract: 'subtitle:smartExtract',
+  subtitleProjectList: 'subtitle:projectList',
+  subtitleProjectSave: 'subtitle:projectSave',
+  subtitleProjectDelete: 'subtitle:projectDelete',
+  subtitleExportFile: 'subtitle:exportFile',
+  subtitleParseFile: 'subtitle:parseFile',
   transcribeRun: 'transcribe:run',
+  transcribeUrl: 'transcribe:url',
   aiChat: 'ai:chat',
-  // 第二轮：资产/诊断/命名预览/外链/重下
+  promptsList: 'prompts:list',
+  promptsSave: 'prompts:save',
+  promptsDelete: 'prompts:delete',
+  summaryList: 'summary:list',
+  summaryGet: 'summary:get',
+  summaryCreate: 'summary:create',
+  summaryRegenerate: 'summary:regenerate',
+  summaryAsk: 'summary:ask',
+  summaryDelete: 'summary:delete',
+  summaryExportMd: 'summary:exportMd',
+  creatorTaskList: 'creator:list',
+  creatorTaskCreate: 'creator:create',
+  creatorTaskRun: 'creator:run',
+  creatorTaskDelete: 'creator:delete',
+  aiMediaList: 'aiMedia:list',
+  aiMediaRun: 'aiMedia:run',
+  aiMediaDelete: 'aiMedia:delete',
   assetCover: 'asset:cover',
   assetSaveText: 'asset:saveText',
   namingPreview: 'naming:preview',
@@ -146,6 +380,13 @@ export const IPC = {
 
 export type MediaOpName =
   | 'convert'
+  | 'compress'
+  | 'reencode'
+  | 'separateAv'
+  | 'audioImageMux'
+  | 'delogo'
+  | 'hardSub'
+  | 'softSub'
   | 'trim'
   | 'concat'
   | 'crop'
@@ -178,12 +419,12 @@ export interface MediaJobView {
 
 export interface TranscribeResult {
   text: string;
-  segments: Array<{ start: number; end: number; text: string }>;
-  provider: 'local' | 'cloud';
+  segments: Array<{ start: number; end: number; text: string; speaker?: string }>;
+  provider: 'local' | 'cloud' | 'official';
   language?: string;
 }
 
-/** sys:diagnostics 自检结果（设置页诊断域） */
+/** sys:diagnostics 自检结果 */
 export interface DiagnosticsReport {
   items: Array<{
     key: string;
@@ -201,6 +442,10 @@ export interface NamingPreviewVars {
   user_name: string;
   content: string;
   aweme_id?: string;
+  link_id?: string;
+  date_published?: string;
+  current_time?: string;
+  index?: string;
   quality?: string;
   extension: string;
 }

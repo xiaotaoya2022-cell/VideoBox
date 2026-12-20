@@ -9,7 +9,7 @@ import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as path from 'path';
 import { app } from 'electron';
-import type { Variant } from '../../../shared/types';
+import type { FlatEntry, Variant } from '../../../shared/types';
 
 export interface BridgeMetaEvent {
   event: 'meta';
@@ -20,8 +20,23 @@ export interface BridgeMetaEvent {
   durationSec?: number;
   uploader?: string;
   videoId?: string;
+  uploadDate?: string;
   description?: string;
   variants: Variant[];
+}
+
+export interface BridgeListEvent {
+  event: 'list';
+  title: string;
+  platform: string;
+  entries: FlatEntry[];
+}
+
+export interface BridgeSubtitlesDoneEvent {
+  event: 'done';
+  filepath: string;
+  files?: string[];
+  availableLangs?: string[];
 }
 
 export interface BridgeProgressEvent {
@@ -45,7 +60,13 @@ export interface BridgeErrorEvent {
   message: string;
 }
 
-export type BridgeEvent = BridgeMetaEvent | BridgeProgressEvent | BridgeDoneEvent | BridgeErrorEvent;
+export type BridgeEvent =
+  | BridgeMetaEvent
+  | BridgeListEvent
+  | BridgeProgressEvent
+  | BridgeDoneEvent
+  | BridgeSubtitlesDoneEvent
+  | BridgeErrorEvent;
 
 export const VENV_SCRIPTS_DIR = path.join(app.getAppPath(), '.venv-ytdlp', 'Scripts');
 export const BRIDGE_SCRIPT = app.isPackaged
@@ -90,7 +111,7 @@ export function buildArgv(
     argv.push('--cookies');
     argv.push(opts.cookiesFile);
   }
-  if (opts.proxy) {
+  if (opts.proxy !== undefined) {
     argv.push('--proxy');
     argv.push(opts.proxy);
   }
@@ -196,6 +217,74 @@ export function bridgeParse(url: string, opts: BridgeOptions = {}, timeoutMs = 9
             `yt-dlp 桥接进程提前退出${bridge.stderrTail ? `：${bridge.stderrTail.slice(-300)}` : ''}`
           )
         );
+      }
+    });
+  });
+}
+
+/** list：平铺提取播放列表 / 用户主页 / 关键词搜索 */
+export function bridgeListExtract(
+  urlOrSearch: string,
+  opts: BridgeOptions & { limit?: number } = {},
+  timeoutMs = 90000
+): Promise<BridgeListEvent> {
+  return new Promise((resolve, reject) => {
+    const argv: string[] = [BRIDGE_SCRIPT, 'list', urlOrSearch, '--limit', String(opts.limit ?? 30)];
+    if (opts.cookiesFile) argv.push('--cookies', opts.cookiesFile);
+    if (opts.proxy !== undefined) argv.push('--proxy', opts.proxy);
+    const bridge = spawnBridge(argv, timeoutMs);
+    let settled = false;
+    bridge.events.on('event', (ev: BridgeEvent) => {
+      if (settled) return;
+      if (ev.event === 'list') {
+        settled = true;
+        resolve(ev);
+        bridge.child.kill();
+      } else if (ev.event === 'error') {
+        settled = true;
+        reject(new BridgeError(ev.code, ev.message));
+        bridge.child.kill();
+      }
+    });
+    bridge.events.on('exit', () => {
+      if (!settled) {
+        settled = true;
+        reject(new BridgeError('bridge_exited', `列表解析提前退出：${bridge.stderrTail.slice(-300)}`));
+      }
+    });
+  });
+}
+
+/** subtitles：提取官方/自动字幕 */
+export function bridgeSubtitles(
+  url: string,
+  opts: BridgeOptions & { outputBase: string; langs?: string; auto?: boolean },
+  timeoutMs = 90000
+): Promise<BridgeSubtitlesDoneEvent> {
+  return new Promise((resolve, reject) => {
+    const argv: string[] = [BRIDGE_SCRIPT, 'subtitles', url, '--output', opts.outputBase];
+    if (opts.langs) argv.push('--langs', opts.langs);
+    if (opts.auto) argv.push('--auto');
+    if (opts.cookiesFile) argv.push('--cookies', opts.cookiesFile);
+    if (opts.proxy !== undefined) argv.push('--proxy', opts.proxy);
+    const bridge = spawnBridge(argv, timeoutMs);
+    let settled = false;
+    bridge.events.on('event', (ev: BridgeEvent) => {
+      if (settled) return;
+      if (ev.event === 'done') {
+        settled = true;
+        resolve(ev as BridgeSubtitlesDoneEvent);
+        bridge.child.kill();
+      } else if (ev.event === 'error') {
+        settled = true;
+        reject(new BridgeError(ev.code, ev.message));
+        bridge.child.kill();
+      }
+    });
+    bridge.events.on('exit', () => {
+      if (!settled) {
+        settled = true;
+        reject(new BridgeError('bridge_exited', `字幕提取进程提前退出：${bridge.stderrTail.slice(-300)}`));
       }
     });
   });

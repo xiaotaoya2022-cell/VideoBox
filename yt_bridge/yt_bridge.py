@@ -36,7 +36,7 @@ def build_ydl_opts(args):
         "retries": 3,
         "noprogress_banner": False,
     }
-    if getattr(args, "proxy", None):
+    if getattr(args, "proxy", None) is not None:
         opts["proxy"] = args.proxy
     if getattr(args, "cookies", None):
         opts["cookiefile"] = args.cookies
@@ -139,6 +139,12 @@ def cmd_parse(args):
     except Exception as e:  # noqa: BLE001 - 桥接层必须如实上报
         fail("extract_failed", "%s: %s" % (type(e).__name__, str(e)[:500]))
         return 1
+    raw_date = str(info.get("upload_date") or "")
+    upload_date = (
+        "%s-%s-%s" % (raw_date[:4], raw_date[4:6], raw_date[6:8])
+        if len(raw_date) == 8 and raw_date.isdigit()
+        else ""
+    )
     meta = {
         "event": "meta",
         "platform": (info.get("extractor_key") or info.get("extractor") or "generic").lower().split(":")[0],
@@ -148,6 +154,7 @@ def cmd_parse(args):
         "durationSec": info.get("duration"),
         "uploader": info.get("uploader") or info.get("channel") or info.get("uploader_id"),
         "videoId": info.get("id"),
+        "uploadDate": upload_date,
         "description": (info.get("description") or info.get("summary") or ""),
         "variants": build_variants(info),
     }
@@ -252,6 +259,65 @@ def cmd_subtitles(args):
     return 0
 
 
+def cmd_list(args):
+    """平铺解析播放列表 / 用户主页 / 关键词搜索（--flat-playlist）。"""
+    try:
+        import yt_dlp
+    except ImportError:
+        fail("ytdlp_missing", "yt-dlp 未安装，请运行 scripts/setup-ytdlp.sh")
+        return 2
+    opts = build_ydl_opts(args)
+    opts["extract_flat"] = "in_playlist"
+    opts["playlistend"] = int(getattr(args, "limit", 30) or 30)
+    opts["ignoreerrors"] = True
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(args.url, download=False)
+            info = ydl.sanitize_info(info) if info else {}
+    except Exception as e:  # noqa: BLE001
+        fail("list_failed", "%s: %s" % (type(e).__name__, str(e)[:500]))
+        return 1
+    raw_entries = info.get("entries") or []
+    entries = []
+    platform = (info.get("extractor_key") or info.get("extractor") or "generic").lower().split(":")[0]
+    for item in raw_entries:
+        if not isinstance(item, dict):
+            continue
+        url = item.get("webpage_url") or item.get("url") or ""
+        if not url:
+            continue
+        if not url.startswith("http"):
+            vid = item.get("id") or ""
+            if "youtube" in platform and vid:
+                url = "https://www.youtube.com/watch?v=" + vid
+            elif "bilibili" in platform and vid:
+                url = "https://www.bilibili.com/video/" + vid
+            else:
+                continue
+        thumbs = item.get("thumbnails") or []
+        cover = item.get("thumbnail") or (thumbs[-1].get("url") if thumbs and isinstance(thumbs[-1], dict) else "")
+        entries.append(
+            {
+                "url": url,
+                "title": item.get("title") or url,
+                "durationSec": item.get("duration"),
+                "uploader": item.get("uploader") or item.get("channel") or info.get("uploader") or "",
+                "coverUrl": cover or "",
+                "platform": platform,
+                "videoId": item.get("id") or "",
+            }
+        )
+    emit(
+        {
+            "event": "list",
+            "title": info.get("title") or args.url,
+            "platform": platform,
+            "entries": entries,
+        }
+    )
+    return 0
+
+
 def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -294,6 +360,13 @@ def main():
     ps.add_argument("--cookies")
     ps.add_argument("--proxy")
     ps.set_defaults(func=cmd_subtitles)
+
+    pl = sub.add_parser("list")
+    pl.add_argument("url")
+    pl.add_argument("--limit", type=int, default=30)
+    pl.add_argument("--cookies")
+    pl.add_argument("--proxy")
+    pl.set_defaults(func=cmd_list)
 
     args = p.parse_args()
     try:
