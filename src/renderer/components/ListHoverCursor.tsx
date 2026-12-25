@@ -21,12 +21,45 @@ export default function ListHoverCursor(): null {
     let pointer = { x: -1, y: -1 };
     let rafId = 0;
     let scrollTimer: ReturnType<typeof setTimeout> | null = null;
-    let lastBox = { l: -1, t: -1, w: -1, h: -1, radius: '' };
+    let lastBox = { l: -1, t: -1, w: -1, h: -1, radius: '', clip: '' };
 
     const hide = (): void => {
       activeRow = null;
-      lastBox = { l: -1, t: -1, w: -1, h: -1, radius: '' };
+      lastBox = { l: -1, t: -1, w: -1, h: -1, radius: '', clip: '' };
       cursor.style.opacity = '0';
+    };
+
+    /**
+     * 计算行的可见裁切框：逐级与滚动/裁剪祖先的 padding-box 求交。
+     * 光标挂在 body 上，若不做裁切，列表滚动时被 overflow 裁掉的行矩形会“越界”画到页头/统计/筛选条上方。
+     */
+    const visibleClipOf = (row: HTMLElement): { left: number; top: number; right: number; bottom: number } => {
+      let left = 0;
+      let top = 0;
+      let right = window.innerWidth;
+      let bottom = window.innerHeight;
+      let el: HTMLElement | null = row.parentElement;
+      while (el && el !== document.documentElement) {
+        const cs = window.getComputedStyle(el);
+        const clipY = /(hidden|auto|scroll|clip)/.test(cs.overflowY);
+        const clipX = /(hidden|auto|scroll|clip)/.test(cs.overflowX);
+        if (clipX || clipY) {
+          const r = el.getBoundingClientRect();
+          const innerLeft = r.left + el.clientLeft;
+          const innerTop = r.top + el.clientTop;
+          if (clipX) {
+            left = Math.max(left, innerLeft);
+            right = Math.min(right, innerLeft + el.clientWidth);
+          }
+          if (clipY) {
+            top = Math.max(top, innerTop);
+            bottom = Math.min(bottom, innerTop + el.clientHeight);
+          }
+        }
+        if (right <= left || bottom <= top) break;
+        el = el.parentElement;
+      }
+      return { left, top, right, bottom };
     };
 
     const hasBlockingOverlay = (): boolean => {
@@ -68,7 +101,17 @@ export default function ListHoverCursor(): null {
         return;
       }
       const rect = row.getBoundingClientRect();
-      if (rect.width < 8 || rect.height < 8 || rect.bottom <= 0 || rect.top >= window.innerHeight) {
+      if (rect.width < 8 || rect.height < 8) {
+        hide();
+        return;
+      }
+      // 与滚动容器裁切框求交：被滚动裁掉的部分不绘制，避免高亮越界覆盖页头/筛选条/其他层级
+      const clipBound = visibleClipOf(row);
+      const visL = Math.max(rect.left, clipBound.left);
+      const visT = Math.max(rect.top, clipBound.top);
+      const visR = Math.min(rect.right, clipBound.right);
+      const visB = Math.min(rect.bottom, clipBound.bottom);
+      if (visR - visL < 4 || visB - visT < 4) {
         hide();
         return;
       }
@@ -96,6 +139,13 @@ export default function ListHoverCursor(): null {
       const t = Number(rect.top.toFixed(1));
       const w = Number(rect.width.toFixed(1));
       const h = Number(rect.height.toFixed(1));
+      const clipTop = Math.max(0, Number((clipBound.top - rect.top).toFixed(1)));
+      const clipRight = Math.max(0, Number((rect.right - clipBound.right).toFixed(1)));
+      const clipBottom = Math.max(0, Number((rect.bottom - clipBound.bottom).toFixed(1)));
+      const clipLeft = Math.max(0, Number((clipBound.left - rect.left).toFixed(1)));
+      const clip = clipTop || clipRight || clipBottom || clipLeft
+        ? `inset(${clipTop}px ${clipRight}px ${clipBottom}px ${clipLeft}px)`
+        : '';
       if (l !== lastBox.l || t !== lastBox.t || w !== lastBox.w || h !== lastBox.h) {
         cursor.style.transform = `translate3d(${l}px, ${t}px, 0)`;
         cursor.style.width = `${w}px`;
@@ -104,6 +154,10 @@ export default function ListHoverCursor(): null {
         lastBox.t = t;
         lastBox.w = w;
         lastBox.h = h;
+      }
+      if (clip !== lastBox.clip) {
+        cursor.style.clipPath = clip;
+        lastBox.clip = clip;
       }
       if (cursor.style.opacity !== '1') cursor.style.opacity = '1';
       rafId = requestAnimationFrame(sync);

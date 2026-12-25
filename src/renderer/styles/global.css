@@ -225,7 +225,8 @@ body {
     0 2px 10px rgba(37, 99, 235, 0.07);
   pointer-events: none;
   opacity: 0;
-  z-index: 1200;
+  /* 位于页面内容之上、但低于底部 Dock(45) 与顶栏(60)，永不压住全局 chrome */
+  z-index: 20;
   transition:
     transform 170ms cubic-bezier(0.16, 1, 0.3, 1),
     width 150ms cubic-bezier(0.16, 1, 0.3, 1),
