@@ -35,6 +35,9 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
+      - name: Rebuild native modules for Electron (better-sqlite3 ABI)
+        run: node node_modules/electron-builder/cli.js install-app-deps
+
       - name: Fetch adblock filter lists
         run: node scripts/fetch-adblock-lists.cjs
 

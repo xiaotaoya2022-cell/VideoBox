@@ -1,7 +1,7 @@
 /**
  * Electron 主进程入口：窗口、IPC 注册、服务装配。
  */
-import { app, BrowserWindow, ipcMain, net, protocol, screen } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, protocol, screen } from 'electron';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -32,6 +32,8 @@ protocol.registerSchemesAsPrivileged([
 let mainWindow: BrowserWindow | null = null;
 let trayController: VideoBoxTrayController | null = null;
 let isQuitting = false;
+let mainReady = false;
+let pendingSecondInstance = false;
 let offTaskbarProgress: (() => void) | null = null;
 
 interface SplashBounds {
@@ -155,6 +157,12 @@ if (!gotLock) {
       app.exit(0);
       return;
     }
+    // 主进程尚未完成数据库/窗口初始化时（如安装器拉起后用户立刻再次双击），先排队，
+    // 等启动流程完成后再恢复/创建主窗口，避免在 initDb 之前调用 getSettings 触发 "db not initialized"。
+    if (!mainReady) {
+      pendingSecondInstance = true;
+      return;
+    }
     showMainWindow();
   });
 
@@ -247,9 +255,31 @@ if (!gotLock) {
     }
 
     app.on('activate', () => {
+      if (!mainReady) return;
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
       else showMainWindow();
     });
+
+    mainReady = true;
+    if (pendingSecondInstance) {
+      pendingSecondInstance = false;
+      showMainWindow();
+    }
+  }).catch((err: unknown) => {
+    // 启动阶段（数据库原生模块、DDL、IPC 注册等）失败时明确提示并退出，
+    // 不再留下无窗口但占用单实例锁的“僵尸”进程。
+    const msg = err instanceof Error ? `${err.message}\n\n${err.stack ?? ''}` : String(err);
+    try {
+      dialog.showErrorBox('VideoBox 启动失败', msg);
+    } catch {
+      // ignore dialog failure
+    }
+    try {
+      closeDb();
+    } catch {
+      // ignore
+    }
+    app.quit();
   });
 }
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.1.2] - 2026-12-26
+- 修复安装后首次启动无窗口且手动再次打开报 `Error: db not initialized`：发布流水线未为 Electron 33 重建 `better-sqlite3` 原生模块（ABI 115 vs 130），导致 `initDb()` 抛错后主进程无窗口残留并占用单实例锁；`npm ci` 后新增 `electron-builder install-app-deps` 重建原生依赖，并开启 `npmRebuild: true` / `postinstall`。
+- 主进程启动增加兜底：启动阶段异常时弹出明确错误提示并退出，不再留下占用单实例锁的僵尸进程；`second-instance` 在初始化完成前排队，避免 `initDb` 之前调用 `getSettings()` 触发 `db not initialized`。
+- 修复安装器完成页勾选“立即运行”后软件未拉起（根因同上：应用启动即崩溃且残留进程）。
+
 ## [2.1.1] - 2026-12-26
 - 修复抖音「原画（original）」档位体积显示为几十 B 的假数据：封面/清晰度体积探测由 HEAD 改为 Range GET（`bytes=0-0`）读取 `Content-Range` 总长度，只信任 200/206 媒体响应，忽略 403/错误页的 `Content-Length`；直链引擎同步改用同一探测逻辑。
 - 修复抖音原画解析体积显示异常后，下载管理任务总大小随之错误的问题。

@@ -1,7 +1,7 @@
 {
   "name": "videobox",
   "productName": "VideoBox",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "description": "VideoBox 2.0 — 开源本地优先的多平台视频下载、AI 总结问答、字幕编辑与音视频处理桌面工作台",
   "main": "dist/main/index.js",
   "author": "VideoBox Contributors",
@@ -13,6 +13,7 @@
   },
   "scripts": {
     "tokens": "node scripts/generate-tokens.cjs",
+    "postinstall": "electron-builder install-app-deps",
     "dev": "npm run build && electron .",
     "build": "node scripts/generate-tokens.cjs && npm run build:main && npm run build:renderer",
     "build:main": "tsc -p tsconfig.main.json",

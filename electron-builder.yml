@@ -65,4 +65,4 @@ nsis:
   include: build/installer.nsh
   artifactName: "${productName} Setup ${version}.${ext}"
   deleteAppDataOnUninstall: false
-npmRebuild: false
+npmRebuild: true
