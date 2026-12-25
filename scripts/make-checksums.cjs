@@ -11,6 +11,7 @@ const files = fs
   .readdirSync(releaseDir)
   .filter((f) => /\.(exe|msi|zip|7z)$/i.test(f))
   .filter((f) => !f.startsWith('win-unpacked'))
+  .filter((f) => f.includes(pkg.version))
   .sort();
 
 const lines = [];
