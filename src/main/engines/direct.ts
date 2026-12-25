@@ -2,7 +2,7 @@
  * 直链引擎：探测 URL 是否为可直接下载的 http(s) 媒体/文件。
  * 探测请求走 requestValidated（SSRF 逐跳校验）。
  */
-import { requestValidated, httpErrCode, httpErrMsg, HttpRequestError } from '../net/http';
+import { probeMediaContentLength, httpErrCode, httpErrMsg, HttpRequestError } from '../net/http';
 import type { ParseResult, Variant } from '../../shared/types';
 import type { Engine, ParseCtx } from './types';
 
@@ -57,14 +57,13 @@ export const directEngine: Engine = {
   },
   async parse(url: string, ctx: ParseCtx): Promise<ParseResult> {
     const headers: Record<string, string> = { 'User-Agent': DEFAULT_UA };
-    const res = await requestValidated(url, { method: 'HEAD', headers, timeoutMs: 15000 });
-    const ct = res.headers['content-type'] as string | undefined;
+    const probe = await probeMediaContentLength(url, headers, 15000);
+    const ct = probe.contentType;
     if (!looksLikeMediaContent(ct)) {
       throw new HttpRequestError('not_media', `直链内容类型不可下载: ${ct ?? 'unknown'}`);
     }
-    const finalUrl = res.finalUrl;
-    const lenRaw = res.headers['content-length'];
-    const sizeBytes = lenRaw ? Number(lenRaw) : undefined;
+    const finalUrl = probe.finalUrl;
+    const sizeBytes = probe.sizeBytes;
     const ext = extFromUrlOrType(finalUrl, ct);
     const isHls = ext === 'm3u8' || (ct ?? '').toLowerCase().includes('mpegurl');
     const variant: Variant = {

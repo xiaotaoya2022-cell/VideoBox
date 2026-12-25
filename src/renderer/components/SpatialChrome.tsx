@@ -161,7 +161,7 @@ export function SpatialTopBar({ onOpenCmd }: { onOpenCmd: () => void }) {
       <div className="sg-brand" onClick={() => navigate('home')}>
         <img src={logoUrl} alt="VideoBox" className="sg-brand-logo" />
         <span className="sg-brand-name">VideoBox</span>
-        <span className="sg-version-pill vb-num">v2.1.0</span>
+        <span className="sg-version-pill vb-num">v2.1.1</span>
         <span className="sg-account-badge">
           <span className="sg-account-dot" />
           {t('本地 · 无账户', 'Local · No account')}

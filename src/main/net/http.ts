@@ -81,6 +81,82 @@ export async function requestValidated(rawUrl: string, opts: RequestOptions = {}
   throw new HttpRequestError('too_many_redirects', '重定向次数超限');
 }
 
+/**
+ * 从响应头中提取真实媒体文件大小：
+ * - 只信任 200/206 成功响应，避免把 403/404 错误页的 Content-Length（如 32 B）当成视频体积；
+ * - 优先解析 Content-Range 的总长度（Range: bytes=0-0 探测）；
+ * - 类型声明为 text/json/html 时即使状态异常也返回 undefined。
+ */
+export function extractMediaContentLength(
+  status: number,
+  contentType: string | undefined,
+  contentRange: string | undefined,
+  contentLength: string | undefined
+): number | undefined {
+  if (status !== 200 && status !== 206) return undefined;
+  const ct = (contentType ?? '').toLowerCase();
+  if (ct.startsWith('text/') || ct.includes('json') || ct.includes('html')) return undefined;
+  const crMatch = /\/(\d+)\s*$/.exec(contentRange ?? '');
+  const rangeTotal = crMatch ? Number(crMatch[1]) : NaN;
+  if (Number.isFinite(rangeTotal) && rangeTotal > 0) return rangeTotal;
+  const len = Number(contentLength ?? 0);
+  if (Number.isFinite(len) && len > 0) return len;
+  return undefined;
+}
+
+export interface ProbeLengthResult {
+  status: number;
+  contentType?: string;
+  sizeBytes?: number;
+  finalUrl: string;
+}
+
+/**
+ * 探测远端媒体真实体积：优先 Range GET（bytes=0-0，直接取 Content-Range 总长度），
+ * 失败再回退 HEAD。很多视频 CDN 拒绝 HEAD（403）或对 HEAD 返回错误页体积，不能直接信任 HEAD。
+ */
+export async function probeMediaContentLength(
+  rawUrl: string,
+  headers: Record<string, string> = {},
+  timeoutMs = 6000
+): Promise<ProbeLengthResult> {
+  const tryOnce = async (method: 'GET' | 'HEAD'): Promise<ProbeLengthResult> => {
+    const h: Record<string, string> = { ...headers };
+    if (method === 'GET') h.Range = 'bytes=0-0';
+    const res = await requestValidated(rawUrl, { method, headers: h, timeoutMs });
+    const ct = res.headers['content-type'];
+    const cr = res.headers['content-range'];
+    const cl = res.headers['content-length'];
+    const sizeBytes = extractMediaContentLength(res.status, Array.isArray(ct) ? ct[0] : ct, Array.isArray(cr) ? cr[0] : cr, Array.isArray(cl) ? cl[0] : cl);
+    const out: ProbeLengthResult = {
+      status: res.status,
+      contentType: Array.isArray(ct) ? ct[0] : ct,
+      sizeBytes,
+      finalUrl: res.finalUrl
+    };
+    // 立即释放连接，不下载响应体
+    res.res.destroy();
+    return out;
+  };
+
+  let lastErr: unknown = null;
+  try {
+    const g = await tryOnce('GET');
+    if (g.sizeBytes && g.status >= 200 && g.status < 300) return g;
+    lastErr = g;
+  } catch (e) {
+    lastErr = e;
+  }
+  try {
+    const h = await tryOnce('HEAD');
+    if (h.sizeBytes && h.status >= 200 && h.status < 300) return h;
+  } catch (e) {
+    lastErr = e;
+  }
+  if (lastErr instanceof Error) throw lastErr;
+  throw new HttpRequestError('probe_failed', '无法探测媒体文件大小');
+}
+
 export function httpErrCode(e: unknown): string {
   if (e instanceof HttpRequestError) return e.code;
   const code = (e as NodeJS.ErrnoException)?.code;

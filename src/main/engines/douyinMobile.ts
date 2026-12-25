@@ -5,7 +5,7 @@
  *   图文笔记图片列表及背景音乐直链；
  * - 零 Cookie、零第三方服务依赖，作为抖音平台的首选解析通道。
  */
-import { requestValidated } from '../net/http';
+import { requestValidated, probeMediaContentLength } from '../net/http';
 import { isBlockedIp } from '../net/ssrf';
 import type { ParseResult, Variant } from '../../shared/types';
 import { fetchDouyinWebVariants } from './douyinWebDetail';
@@ -382,23 +382,23 @@ export async function douyinMobileParse(rawUrl: string): Promise<ParseResult> {
       ? fetchDouyinWebVariants(parsed.videoId).catch(() => null)
       : Promise.resolve(null);
 
-  // Best-effort 并行 HEAD 探测所有 mp4 清晰度的真实文件体积（单档 5s 超时，失败不阻断解析）
+  // Best-effort 并行探测所有 mp4 清晰度的真实文件体积（单档 6s 超时，失败不阻断解析）
+  // 使用 Range GET（bytes=0-0）+ Content-Range 总长度：抖音部分 CDN 会拒绝 HEAD（403，错误体恰好 32 B），
+  // 直接把 HEAD 的 Content-Length 当作视频大小会显示「original 32 B」的假体积。
   if (videoVariants.length > 0) {
     await Promise.allSettled(
       videoVariants.map(async (v) => {
         try {
-          const headRes = await requestValidated(v.url, {
-            method: 'HEAD',
-            headers: { 'User-Agent': MOBILE_UA },
-            timeoutMs: 5000
-          });
-          headRes.res.resume();
-          const len = Number(headRes.headers['content-length'] ?? 0);
-          if (Number.isFinite(len) && len > 0) {
-            v.sizeBytes = len;
+          const probed = await probeMediaContentLength(
+            v.url,
+            { 'User-Agent': MOBILE_UA, ...(v.headers ?? {}) },
+            6000
+          );
+          if (probed.sizeBytes && probed.sizeBytes > 0) {
+            v.sizeBytes = probed.sizeBytes;
           }
         } catch {
-          // ignore single head probe failure
+          // ignore single probe failure
         }
       })
     );
