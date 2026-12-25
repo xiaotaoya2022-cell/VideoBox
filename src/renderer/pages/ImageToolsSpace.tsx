@@ -328,9 +328,9 @@ export default function ImageToolsSpace() {
       </div>
 
       {/* Main Workspace */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(12, minmax(0, 1fr))', gap: 16, marginBottom: 18 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(12, minmax(0, 1fr))', gap: 16, marginBottom: 16, flex: '1 1 0', minHeight: 0 }}>
         {/* Left Interactive Canvas / Upload Stage */}
-        <div className="sg-glass" style={{ gridColumn: 'span 7', padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div className="sg-glass" style={{ gridColumn: 'span 7', padding: 18, display: 'flex', flexDirection: 'column', gap: 14, minHeight: 0, overflowY: 'auto' }}>
           {engineMode === 'cloud' && !cloudConfigured && tab !== 'local' && tab !== 'translate' && (
             <Alert
               type="warning"
@@ -345,7 +345,7 @@ export default function ImageToolsSpace() {
           )}
 
           {tab === 'local' ? (
-            <div className="sg-glass-subtle" style={{ padding: 24, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+            <div className="sg-well" style={{ padding: 24, borderRadius: 12, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
               <Button
                 type="primary"
                 icon={<UploadOutlined />}
@@ -373,14 +373,17 @@ export default function ImageToolsSpace() {
             </div>
           ) : (
             <>
-              <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-                <Button type="primary" icon={<UploadOutlined />} onClick={() => void pickImage(false)}>
-                  本地上传
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <Button type="primary" icon={<UploadOutlined />} onClick={() => void pickImage(false)} style={{ height: 40, borderRadius: 10 }}>
+                  {t('本地上传', 'Upload')}
                 </Button>
                 <Input
+                  allowClear
+                  className="sg-well-input"
                   placeholder="或输入图片 URL（https://example.com/image.jpg）"
                   value={imageUrl}
                   onChange={(e) => setImageUrl(e.target.value)}
+                  style={{ flex: 1, minWidth: 220, height: 40, background: 'var(--sg-well)' }}
                 />
               </div>
 
@@ -417,9 +420,9 @@ export default function ImageToolsSpace() {
                   <img src={vbMediaUrl(sourcePath)} alt="" style={{ maxHeight: 300, maxWidth: '100%', borderRadius: 12, objectFit: 'contain' }} />
                 </div>
               ) : (
-                <div className="sg-glass-subtle" style={{ padding: 48, textAlign: 'center', color: 'var(--sg-text-3)' }}>
-                  <PictureOutlined style={{ fontSize: 32, marginBottom: 8 }} />
-                  <div>支持 PNG / JPEG / BMP / WEBP，点击上方上传图片即可实时预览与对比</div>
+                <div className="sg-well" style={{ padding: 48, borderRadius: 12, textAlign: 'center', color: 'var(--sg-text-3)' }}>
+                  <PictureOutlined style={{ fontSize: 32, marginBottom: 8, color: 'var(--sg-text-4)' }} />
+                  <div>{t('支持 PNG / JPEG / BMP / WEBP，点击上方上传图片即可实时预览与对比', 'Supports PNG / JPEG / BMP / WEBP — upload to preview & compare')}</div>
                 </div>
               )}
 
@@ -434,9 +437,14 @@ export default function ImageToolsSpace() {
         </div>
 
         {/* Right Controls Panel */}
-        <div className="sg-glass" style={{ gridColumn: 'span 5', padding: 18, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 14 }}>
+        <div className="sg-glass" style={{ gridColumn: 'span 5', padding: 18, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 14, minHeight: 0, overflowY: 'auto' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14, fontSize: 13 }}>
-            <div style={{ fontWeight: 650, fontSize: 15 }}>处理配置</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
+              <span className="sg-icon-box">
+                <SettingOutlined />
+              </span>
+              <div className="sg-tool-title">{t('处理配置', 'Processing Settings')}</div>
+            </div>
 
             {tab === 'translate' && (
               <>
@@ -529,7 +537,7 @@ export default function ImageToolsSpace() {
             )}
 
             {tab === 'anime' && (
-              <div className="sg-glass-subtle" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div className="sg-well" style={{ padding: 12, borderRadius: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div style={{ fontSize: 12, color: 'var(--sg-text-2)' }}>可选：上传参考图指定目标画风</div>
                 <Button size="small" onClick={() => void pickImage(true)}>
                   {refStylePath ? `已选：${refStylePath.split(/[\\/]/).pop()}` : '选择画风参考图'}
@@ -599,20 +607,21 @@ export default function ImageToolsSpace() {
       </div>
 
       {/* Task History */}
-      <div className="sg-glass" style={{ padding: 16 }}>
+      <div className="sg-glass sg-list-card" style={{ padding: 16, flex: '0 0 clamp(170px, 30%, 320px)', marginBottom: 96 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
           <span style={{ fontWeight: 650 }}>任务历史 ({filteredHistory.length})</span>
           <Space>
-            <Input size="small" placeholder="搜索文件名 / ID" value={searchQ} onChange={(e) => setSearchQ(e.target.value)} style={{ width: 200 }} />
+            <Input allowClear size="small" placeholder="搜索文件名 / ID" value={searchQ} onChange={(e) => setSearchQ(e.target.value)} style={{ width: 200 }} />
             <Button size="small" icon={<ReloadOutlined />} onClick={() => void loadHistory(tab)}>刷新</Button>
           </Space>
         </div>
+        <div className="sg-list-scroll">
         {filteredHistory.length === 0 ? (
           <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无处理历史" />
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {filteredHistory.map((row) => (
-              <div key={row.id} className="sg-glass-subtle" style={{ padding: '10px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+              <div key={row.id} className="sg-well" data-vb-list-row="true" style={{ padding: '10px 12px', borderRadius: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                   {row.outputPath && !row.outputPath.endsWith('.txt') && (
                     <img src={vbMediaUrl(row.outputPath)} alt="" style={{ width: 46, height: 34, objectFit: 'cover', borderRadius: 6 }} />
@@ -643,6 +652,7 @@ export default function ImageToolsSpace() {
             ))}
           </div>
         )}
+        </div>
       </div>
     </div>
   );

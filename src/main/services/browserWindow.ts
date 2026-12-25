@@ -5,16 +5,80 @@
  * - 一键同步当前会话 Cookie 到 VideoBox 设置；
  * - 一键采集当前浏览页面（博主主页/搜索页/合集页）的视频作品链接。
  */
-import { BrowserWindow, session } from 'electron';
+import { BrowserWindow, ipcMain, session } from 'electron';
+import * as path from 'path';
 import { getSettings, updateSettings } from './settings';
 import { recordSniffedExternal } from './bridge';
 import { validatePublicHttpUrl } from '../net/ssrf';
 import { getAppIcon } from '../util/appIcon';
+import { CAPTURE_PARTITION, ensureBrowserAdblockReady, getAdblockState } from './browserAdblock';
 import { IPC, type BrowserCapturedItem } from '../../shared/types';
 
-const PARTITION = 'persist:videobox-browser';
+const PARTITION = CAPTURE_PARTITION;
 let captureWin: BrowserWindow | null = null;
 let interceptorAttached = false;
+let captureIpcBound = false;
+const CAPTURE_PRELOAD = path.join(__dirname, '../../preload/captureOverlay.js');
+let cachedLogoDataUrl = '';
+
+function getLogoDataUrl(): string {
+  if (cachedLogoDataUrl) return cachedLogoDataUrl;
+  try {
+    const img = getAppIcon();
+    if (img && !img.isEmpty()) {
+      const resized = img.resize({ width: 64, height: 64, quality: 'best' });
+      const png = resized.toPNG();
+      if (png && png.length > 0) {
+        cachedLogoDataUrl = `data:image/png;base64,${png.toString('base64')}`;
+      }
+    }
+  } catch {
+    // 图标读取失败时保留兜底图形
+  }
+  return cachedLogoDataUrl;
+}
+
+function sendCaptureState(win: BrowserWindow): void {
+  if (win.isDestroyed()) return;
+  try {
+    const wc = win.webContents;
+    wc.send('capture:state', {
+      title: wc.getTitle(),
+      url: wc.getURL(),
+      canGoBack: wc.navigationHistory.canGoBack(),
+      canGoForward: wc.navigationHistory.canGoForward(),
+      maximized: win.isMaximized() || win.isFullScreen(),
+      logo: getLogoDataUrl(),
+      adblock: getAdblockState()
+    });
+  } catch {
+    // 页面切换瞬间 webContents 可能尚未就绪，忽略
+  }
+}
+
+function ensureCaptureIpc(): void {
+  if (captureIpcBound) return;
+  captureIpcBound = true;
+  ipcMain.on('capture:nav', (e, action: unknown) => {
+    if (!captureWin || captureWin.isDestroyed() || e.sender !== captureWin.webContents) return;
+    const nh = captureWin.webContents.navigationHistory;
+    if (action === 'back' && nh.canGoBack()) nh.goBack();
+    else if (action === 'forward' && nh.canGoForward()) nh.goForward();
+    else if (action === 'reload') captureWin.webContents.reload();
+  });
+  ipcMain.on('capture:win', (e, action: unknown) => {
+    if (!captureWin || captureWin.isDestroyed() || e.sender !== captureWin.webContents) return;
+    if (action === 'minimize') captureWin.minimize();
+    else if (action === 'maximize') {
+      if (captureWin.isMaximized()) captureWin.unmaximize();
+      else captureWin.maximize();
+    } else if (action === 'close') captureWin.close();
+  });
+  ipcMain.on('capture:ready', (e) => {
+    if (!captureWin || captureWin.isDestroyed() || e.sender !== captureWin.webContents) return;
+    sendCaptureState(captureWin);
+  });
+}
 
 const MEDIA_URL_RE = /\.(m3u8|mpd|mp4|flv|webm|m4a|mp3)(\?|$)/i;
 const MEDIA_MIME_RE = /(mpegurl|dash\+xml|video\/|audio\/)/i;
@@ -67,26 +131,60 @@ export async function openCaptureBrowser(initialUrl: string): Promise<{ ok: bool
   }
   const ses = session.fromPartition(PARTITION);
   attachSniffer(ses);
+  // 页面发起的 openExternal 权限请求全部拒绝，彻底避免 bitbrowser:// 等外部协议弹窗
+  try {
+    ses.setPermissionRequestHandler((_wc, permission, callback) => {
+      if (permission === 'openExternal') {
+        callback(false);
+        return;
+      }
+      callback(true);
+    });
+    ses.setPermissionCheckHandler((_wc, permission) => permission !== 'openExternal');
+  } catch {
+    // ignore
+  }
 
   if (captureWin && !captureWin.isDestroyed()) {
     captureWin.focus();
-    await captureWin.loadURL(target);
+    try {
+      await ensureBrowserAdblockReady();
+      await captureWin.loadURL(target);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (!msg.includes('ERR_ABORTED')) return { ok: false, error: msg };
+    }
     return { ok: true };
   }
 
   captureWin = new BrowserWindow({
     width: 1220,
     height: 820,
+    minWidth: 900,
+    minHeight: 600,
     title: 'VideoBox 内置嗅探与采集浏览器',
     icon: getAppIcon(),
-    autoHideMenuBar: false,
+    frame: false,
+    thickFrame: true,
+    autoHideMenuBar: true,
+    backgroundColor: '#0f172a',
     webPreferences: {
       session: ses,
+      preload: CAPTURE_PRELOAD,
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true
+      sandbox: false
     }
   });
+  ensureCaptureIpc();
+  await ensureBrowserAdblockReady();
+  const notifyState = (): void => {
+    if (captureWin && !captureWin.isDestroyed()) sendCaptureState(captureWin);
+  };
+  captureWin.on('maximize', notifyState);
+  captureWin.on('unmaximize', notifyState);
+  captureWin.on('enter-full-screen', notifyState);
+  captureWin.on('leave-full-screen', notifyState);
 
   captureWin.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) {
@@ -98,12 +196,22 @@ export async function openCaptureBrowser(initialUrl: string): Promise<{ ok: bool
   captureWin.webContents.on('did-finish-load', () => {
     void captureWin?.webContents.executeJavaScript(injectToolbarScript()).catch(() => undefined);
   });
+  captureWin.webContents.on('dom-ready', notifyState);
+  captureWin.webContents.on('did-navigate', notifyState);
+  captureWin.webContents.on('did-navigate-in-page', notifyState);
+  captureWin.webContents.on('did-finish-load', notifyState);
+  captureWin.webContents.on('page-title-updated', notifyState);
 
   captureWin.on('closed', () => {
     captureWin = null;
   });
 
-  await captureWin.loadURL(target);
+  try {
+    await captureWin.loadURL(target);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (!msg.includes('ERR_ABORTED')) return { ok: false, error: msg };
+  }
   return { ok: true };
 }
 

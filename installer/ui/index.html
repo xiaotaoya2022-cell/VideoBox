@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self';" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>安装 VideoBox</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div class="window-card" id="windowCard">
+      <header class="titlebar">
+        <div class="tb-left">
+          <img src="logo.png" alt="" class="tb-logo" />
+          <span class="tb-title">VideoBox 安装程序</span>
+          <span class="tb-badge">Setup</span>
+        </div>
+        <button type="button" class="tb-close" id="titleCloseBtn" aria-label="关闭安装程序" title="关闭">
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+            <path d="M2.2 2.2L9.8 9.8M9.8 2.2L2.2 9.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+          </svg>
+        </button>
+      </header>
+
+      <div class="body">
+        <aside class="brand">
+          <div class="brand-top">
+            <img src="logo.png" alt="VideoBox" class="brand-logo" />
+            <div class="brand-name">VideoBox</div>
+            <div class="brand-ver" id="brandVersion">v2.0.0 · Windows x64</div>
+          </div>
+          <div class="brand-tagline">把视频装进盒子，<br />下载、解析与创作随手可用。</div>
+          <ul class="feature-list">
+            <li>
+              <span class="feature-ico"><svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M2.5 6.2L5 8.6L9.6 3.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+              多平台视频解析与下载
+            </li>
+            <li>
+              <span class="feature-ico"><svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M2.5 6.2L5 8.6L9.6 3.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+              内置浏览器 · 强力去广告
+            </li>
+            <li>
+              <span class="feature-ico"><svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M2.5 6.2L5 8.6L9.6 3.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+              AI 总结 · 字幕 · 音视频工具
+            </li>
+          </ul>
+          <div class="brand-foot">VideoBox Setup</div>
+        </aside>
+
+        <main class="content">
+          <!-- 步骤一：欢迎与安装位置 -->
+          <section class="step active" id="stepWelcome">
+            <div class="step-inner">
+              <div class="eyebrow-pill" id="welcomeVersion">VideoBox 2.0.0 · 适用于 Windows 10 / 11 x64</div>
+              <h1>安装 VideoBox</h1>
+              <p class="lede">视频解析下载、内置嗅探浏览器、AI 总结与音视频工具，一次装好，马上开始使用。</p>
+
+              <div class="notice" id="existingNote" hidden>
+                <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1.4" />
+                  <path d="M8 7.2V11.2M8 4.8V5.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                </svg>
+                <span id="existingText"></span>
+              </div>
+
+              <div class="field-label">安装位置</div>
+              <div class="path-card" id="pathCard">
+                <span class="path-icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                    <path d="M1.8 4.3C1.8 3.7 2.3 3.2 2.9 3.2H6L7.3 4.6H13.1C13.7 4.6 14.2 5.1 14.2 5.7V11.7C14.2 12.3 13.7 12.8 13.1 12.8H2.9C2.3 12.8 1.8 12.3 1.8 11.7V4.3Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
+                  </svg>
+                </span>
+                <input type="text" class="path-text" id="dirPath" spellcheck="false" autocomplete="off" aria-label="安装位置" />
+                <button type="button" class="change-btn" id="changeDirBtn">更改…</button>
+              </div>
+              <div class="field-hint">自动关闭正在运行的 VideoBox · 升级安装保留配置、下载记录与登录状态 · 选择磁盘根目录（如 E:）自动补全为 E:\VideoBox</div>
+              <div class="field-tip" id="dirTip" hidden></div>
+              <div class="field-error" id="dirError" role="alert"></div>
+
+              <div class="step-foot">
+                <label class="check">
+                  <input type="checkbox" id="autoRun" checked />
+                  <span>安装完成后立即运行 VideoBox</span>
+                </label>
+                <div class="actions">
+                  <button type="button" class="btn btn-ghost" id="cancelBtn">取消</button>
+                  <button type="button" class="btn btn-primary btn-lg" id="installBtn">安装 VideoBox</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- 步骤二：安装中 -->
+          <section class="step" id="stepInstalling">
+            <div class="step-inner">
+              <div class="eyebrow-pill pulse">正在安装</div>
+              <h2>正在把 VideoBox 装好</h2>
+              <p class="stage-text" id="stageText">准备安装环境…</p>
+
+              <div class="progress-block">
+                <div class="progress-track" id="progressTrack" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                  <div class="progress-fill" id="progressFill"></div>
+                </div>
+                <div class="progress-meta">
+                  <div class="progress-pct"><span id="progressPct">0</span><span class="pct-sign">%</span></div>
+                  <div class="progress-elapsed" id="progressMeta">已用时 0:00</div>
+                </div>
+              </div>
+
+              <div class="inst-path-box">
+                <div class="inst-path-label">安装位置</div>
+                <div class="inst-path" id="instDirPath"></div>
+              </div>
+
+              <div class="inst-note">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <rect x="3" y="7" width="10" height="6.5" rx="1.6" stroke="currentColor" stroke-width="1.3" />
+                  <path d="M5.4 7V5.2C5.4 3.7 6.5 2.6 8 2.6C9.5 2.6 10.6 3.7 10.6 5.2V7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+                </svg>
+                <span>请保持窗口打开，安装程序正在完成写入与收尾，通常需要几十秒。</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- 步骤三：安装完成 -->
+          <section class="step" id="stepDone">
+            <div class="step-inner">
+              <div class="done-check" aria-hidden="true">
+                <svg width="30" height="30" viewBox="0 0 32 32" fill="none">
+                  <path class="check-path" d="M7.5 16.6L13.6 22.4L24.8 10.4" stroke="#059669" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+              </div>
+              <h2>安装完成</h2>
+              <p class="lede">VideoBox 已准备就绪，现在可以启动使用了。</p>
+
+              <div class="done-path-box">
+                <div class="inst-path-label">已安装到</div>
+                <div class="inst-path" id="donePath"></div>
+              </div>
+              <div class="done-hint">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <circle cx="8" cy="8" r="6.2" stroke="currentColor" stroke-width="1.4" />
+                  <path d="M5.2 8.2L7.1 10.1L10.9 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span>桌面快捷方式已创建，随时可以从桌面或开始菜单启动。</span>
+              </div>
+
+              <div class="step-foot">
+                <label class="check">
+                  <input type="checkbox" id="doneAutoRun" checked />
+                  <span>立即运行 VideoBox</span>
+                </label>
+                <div class="actions">
+                  <button type="button" class="btn btn-primary btn-lg" id="doneBtn">完成</button>
+                </div>
+              </div>
+              <div class="field-error" id="doneError" role="alert"></div>
+            </div>
+          </section>
+
+          <!-- 步骤四：安装失败 -->
+          <section class="step" id="stepError">
+            <div class="step-inner">
+              <div class="error-badge" aria-hidden="true">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
+                  <path d="M12 7.2V13.2" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+                  <circle cx="12" cy="16.8" r="1.2" fill="currentColor" />
+                </svg>
+              </div>
+              <h2>安装未完成</h2>
+              <p class="lede" id="errorText">安装过程中出现异常，请重试。</p>
+              <div class="step-foot">
+                <div class="actions push-right">
+                  <button type="button" class="btn btn-ghost" id="errorCloseBtn">关闭</button>
+                  <button type="button" class="btn btn-primary btn-lg" id="retryBtn">重试</button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+    <script src="host-bridge.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

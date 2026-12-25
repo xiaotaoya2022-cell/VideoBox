@@ -35,6 +35,7 @@ export type SpaceId =
   | 'subtitle'
   | 'avtools'
   | 'imagetools'
+  | 'assets'
   | 'settings';
 
 export interface CrossModuleHandoff {
@@ -48,25 +49,27 @@ export interface CrossModuleHandoff {
 }
 
 export const BRAND = {
-  primary: '#0A84FF',
-  primaryLight: '#0071E3',
-  ai: '#0A84FF',
-  teal: '#9CA3AF',
-  success: '#30D158',
-  warning: '#D97706',
-  error: '#DC2626',
-  radius: 8
+  primary: '#2563EB',
+  primaryLight: '#2563EB',
+  primaryDeep: '#1D4ED8',
+  ai: '#7C3AED',
+  teal: '#64748B',
+  success: '#10B981',
+  warning: '#F59E0B',
+  error: '#EF4444',
+  radius: 10
 } as const;
 
 export const DEFAULT_DOCK_CONFIG: DockNavItemConfig[] = [
   { id: 'home', visible: true, order: 0 },
   { id: 'downloader', visible: true, order: 1 },
-  { id: 'copywriting', visible: true, order: 2 },
-  { id: 'summary', visible: true, order: 3 },
-  { id: 'subtitle', visible: true, order: 4 },
-  { id: 'avtools', visible: true, order: 5 },
-  { id: 'imagetools', visible: true, order: 6 },
-  { id: 'settings', visible: true, order: 7 }
+  { id: 'summary', visible: true, order: 2 },
+  { id: 'subtitle', visible: true, order: 3 },
+  { id: 'avtools', visible: true, order: 4 },
+  { id: 'imagetools', visible: true, order: 5 },
+  { id: 'copywriting', visible: true, order: 6 },
+  { id: 'assets', visible: true, order: 7 },
+  { id: 'settings', visible: true, order: 8 }
 ];
 
 export function vbMediaUrl(localPath?: string | null): string {
@@ -77,48 +80,68 @@ export function vbMediaUrl(localPath?: string | null): string {
 
 export function themeConfig(mode: UiTheme): ThemeConfig {
   const dark = mode === 'dark';
+  const fontFamily =
+    "'Segoe UI Variable Text', 'Segoe UI Variable', 'Noto Sans SC', 'Microsoft YaHei UI', 'Segoe UI', system-ui, sans-serif";
   return {
     algorithm: dark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
     token: {
-      colorPrimary: dark ? BRAND.primary : BRAND.primaryLight,
-      colorInfo: dark ? BRAND.primary : BRAND.primaryLight,
-      colorSuccess: dark ? '#30D158' : '#16A34A',
-      colorWarning: dark ? '#FFD60A' : '#D97706',
-      colorError: dark ? '#FF453A' : '#DC2626',
+      colorPrimary: BRAND.primary,
+      colorInfo: BRAND.primary,
+      colorLink: BRAND.primary,
+      colorSuccess: BRAND.success,
+      colorWarning: BRAND.warning,
+      colorError: BRAND.error,
       borderRadius: BRAND.radius,
-      fontSize: 13.5,
-      fontFamily:
-        "'Inter', 'MiSans', 'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei UI', 'Segoe UI', -apple-system, sans-serif",
+      borderRadiusLG: 14,
+      borderRadiusSM: 8,
+      fontSize: 13,
+      fontFamily,
+      controlHeight: 34,
+      // 全局悬停提示底色与深海军蓝顶栏 / 自绘窗口气泡保持一致
+      colorBgSpotlight: '#0f172a',
       ...(dark
         ? {
             colorBgBase: '#0e0f12',
             colorBgContainer: '#15171c',
             colorBgElevated: '#1b1e25',
             colorBgLayout: '#0e0f12',
-            colorBorder: 'rgba(255,255,255,0.08)',
-            colorBorderSecondary: 'rgba(255,255,255,0.05)',
+            colorBorder: 'rgba(255,255,255,0.09)',
+            colorBorderSecondary: 'rgba(255,255,255,0.06)',
             colorText: '#f3f4f6',
             colorTextSecondary: '#9ca3af',
             colorTextTertiary: '#6b7280'
           }
         : {
-            colorBgBase: '#ffffff',
+            colorBgBase: '#f1f5f9',
             colorBgContainer: '#ffffff',
             colorBgElevated: '#ffffff',
-            colorBgLayout: '#f5f6f8',
-            colorBorder: '#e5e7eb',
-            colorBorderSecondary: '#eef0f3',
-            colorText: '#111318',
-            colorTextSecondary: '#525866',
-            colorTextTertiary: '#858c99'
+            colorBgLayout: '#f1f5f9',
+            colorBorder: '#e2e8f0',
+            colorBorderSecondary: '#eef2f7',
+            colorText: '#0f172a',
+            colorTextSecondary: '#475569',
+            colorTextTertiary: '#64748b'
           })
     },
     components: {
-      Button: { borderRadius: 8 },
-      Input: { borderRadius: 8 },
-      Select: { borderRadius: 8 },
-      Table: { headerBg: 'transparent', borderColor: 'transparent' },
-      Tabs: { inkBarColor: dark ? BRAND.primary : BRAND.primaryLight }
+      Button: {
+        borderRadius: 10,
+        fontWeight: 600,
+        primaryShadow: '0 2px 6px rgba(37, 99, 235, 0.22)',
+        defaultShadow: 'none'
+      },
+      Input: {
+        borderRadius: 10,
+        activeShadow: '0 0 0 3px rgba(37, 99, 235, 0.12)',
+        hoverBorderColor: dark ? 'rgba(255,255,255,0.22)' : '#cbd5e1',
+        activeBorderColor: BRAND.primary
+      },
+      InputNumber: { borderRadius: 10 },
+      Select: { borderRadius: 10 },
+      Card: { borderRadiusLG: 14 },
+      Modal: { borderRadiusLG: 16 },
+      Table: { headerBg: 'transparent', borderColor: 'transparent', borderRadius: 10 },
+      Tabs: { inkBarColor: BRAND.primary }
     }
   };
 }
@@ -147,7 +170,7 @@ interface AppCtxValue {
 }
 
 const AppCtx = createContext<AppCtxValue>({
-  mode: 'dark',
+  mode: 'light',
   setMode: () => undefined,
   lang: 'zh-CN',
   setLang: () => undefined,
@@ -178,8 +201,10 @@ export function useTheme() {
   return { mode, setMode };
 }
 
+const DAYLIGHT_MIGRATION_KEY = 'vb-porcelain-daylight-v1';
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [mode, setModeState] = useState<UiTheme>('dark');
+  const [mode, setModeState] = useState<UiTheme>('light');
   const [lang, setLangState] = useState<UiLang>('zh-CN');
   const [space, setSpace] = useState<SpaceId>('home');
   const [subTab, setSubTab] = useState<string>('');
@@ -192,9 +217,24 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const refreshSettings = useCallback(async () => {
     try {
       const s = await window.videobox.getSettings();
-      setSettings(s);
-      setModeState(s.uiTheme === 'light' ? 'light' : 'dark');
+      let nextMode: UiTheme = s.uiTheme === 'dark' ? 'dark' : 'light';
+      // 2.0 Porcelain Daylight 改版：老用户一次性迁移到浅色白瓷默认主题，之后仍可自由切回深色。
+      let migrated = false;
+      try {
+        if (!window.localStorage.getItem(DAYLIGHT_MIGRATION_KEY)) {
+          window.localStorage.setItem(DAYLIGHT_MIGRATION_KEY, '1');
+          if (nextMode !== 'light') {
+            nextMode = 'light';
+            migrated = true;
+          }
+        }
+      } catch {
+        // localStorage 不可用时忽略迁移
+      }
+      setSettings(migrated ? { ...s, uiTheme: 'light' } : s);
+      setModeState(nextMode);
       setLangState(s.uiLang === 'en-US' ? 'en-US' : 'zh-CN');
+      if (migrated) void window.videobox.setSettings({ uiTheme: 'light' }).catch(() => undefined);
     } catch {
       // ignore
     }
@@ -226,13 +266,51 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    void refreshSettings();
-    void refreshDownloads();
-    void refreshMediaJobs();
+    let disposed = false;
+    const boot = async (): Promise<void> => {
+      try {
+        window.videobox.reportBootProgress?.(42, '读取配置');
+      } catch {
+        /* ignore */
+      }
+      await Promise.allSettled([refreshSettings(), refreshDownloads(), refreshMediaJobs()]);
+      if (disposed) return;
+      try {
+        window.videobox.reportBootProgress?.(78, '加载本地数据');
+      } catch {
+        /* ignore */
+      }
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        const finish = (): void => {
+          if (settled) return;
+          settled = true;
+          resolve();
+        };
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => requestAnimationFrame(finish));
+        }
+        // 主窗口在启动画面阶段处于隐藏状态，rAF 可能被系统节流约 1 秒；
+        // 兜底 60ms 直接进入就绪，避免拖慢启动动画与首屏呈现。
+        setTimeout(finish, 60);
+      });
+      if (disposed) return;
+      try {
+        window.videobox.reportBootProgress?.(100, '准备就绪');
+      } catch {
+        /* ignore */
+      }
+    };
+    void boot();
+
     refreshDiag();
     const timer = setInterval(refreshDiag, 30000);
     const offTask = window.videobox.onTaskUpdate((row) => {
+      const removed = Boolean((row as DownloadTaskRow & { removed?: boolean }).removed);
       setDownloads((prev) => {
+        if (removed) {
+          return prev.filter((r) => r.id !== row.id);
+        }
         const idx = prev.findIndex((r) => r.id === row.id);
         if (idx >= 0) {
           const next = [...prev];
@@ -254,6 +332,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       });
     });
     return () => {
+      disposed = true;
       clearInterval(timer);
       offTask();
       offMedia();
@@ -264,6 +343,25 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     document.documentElement.dataset.vbTheme = mode;
     document.documentElement.style.colorScheme = mode;
   }, [mode]);
+
+  // 减弱动态效果：跟随系统 / 始终开启 / 始终关闭（显式设置优先）
+  useEffect(() => {
+    const mq = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    const apply = (): void => {
+      const pref = settings?.reduceMotion ?? 'system';
+      const active = pref === 'on' || (pref === 'system' && Boolean(mq?.matches));
+      document.documentElement.dataset.vbReduceMotion = active ? 'true' : 'false';
+      try {
+        window.dispatchEvent(new CustomEvent('vb:reduce-motion', { detail: active }));
+      } catch {
+        // ignore
+      }
+    };
+    apply();
+    if (!mq) return undefined;
+    mq.addEventListener?.('change', apply);
+    return () => mq.removeEventListener?.('change', apply);
+  }, [settings?.reduceMotion]);
 
   const setMode = useCallback((m: UiTheme) => {
     setModeState(m);

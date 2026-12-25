@@ -318,32 +318,35 @@ export default function CopywritingSpace() {
 
       {/* ================= TAB 1: 智能 / 视频转文字 ================= */}
       {tab === 'asr' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <div className={`sg-beam-wrap ${asrRunning ? 'active' : ''}`}>
-            <div className="sg-beam-inner" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div className="sg-panel">
+          <div className={`sg-beam-wrap sg-hero-input ${asrRunning ? 'active' : ''}`}>
+            <div className="sg-beam-inner" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
                 <div className="sg-subtabs">
                   <button className={`sg-subtab ${sourceMode === 'url' ? 'active' : ''}`} onClick={() => setSourceMode('url')}>
-                    URL 输入
+                    {t('URL 输入', 'URL')}
                   </button>
                   <button className={`sg-subtab ${sourceMode === 'file' ? 'active' : ''}`} onClick={() => setSourceMode('file')}>
-                    本地文件选择
+                    {t('本地文件选择', 'Local Files')}
                   </button>
                 </div>
                 <span className="sg-badge-accent">
-                  零积分免费 · 本地 faster-whisper ({settings?.whisperModel || 'base'}) 就绪
+                  {t('零积分免费 · 本地 faster-whisper', 'Free local faster-whisper')} ({settings?.whisperModel || 'base'})
                 </span>
               </div>
 
               {sourceMode === 'url' ? (
                 <Input.TextArea
+                  allowClear
                   rows={3}
-                  placeholder="请输入视频/音频 URL，每行一个（智能模式会优先拉取官方字幕，无字幕自动本地转写）"
+                  className="sg-well-input"
+                  placeholder={t('请输入视频/音频 URL，每行一个（智能模式会优先拉取官方字幕，无字幕自动本地转写）', 'Enter video/audio URLs, one per line...')}
                   value={urlText}
                   onChange={(e) => setUrlText(e.target.value)}
+                  style={{ background: 'var(--sg-well)', borderRadius: 12, padding: '10px 12px', fontSize: 13.5, lineHeight: 1.6 }}
                 />
               ) : (
-                <div className="sg-glass-subtle" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div className="sg-well" style={{ padding: 16, borderRadius: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <Space wrap>
                     <Button
                       icon={<UploadOutlined />}
@@ -423,9 +426,9 @@ export default function CopywritingSpace() {
           </div>
 
           {/* Task History */}
-          <div className="sg-glass" style={{ padding: 16 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <Space>
+          <div className="sg-glass sg-list-card" style={{ padding: 16 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+              <Space wrap>
                 {(
                   [
                     ['all', '全部'],
@@ -439,20 +442,24 @@ export default function CopywritingSpace() {
                   </span>
                 ))}
               </Space>
-              <span className="vb-mono" style={{ fontSize: 12, color: 'var(--sg-text-3)' }}>
+              <span className="vb-num" style={{ fontSize: 12, color: 'var(--sg-text-3)' }}>
                 共 {filteredAsr.length} 条转录记录
               </span>
             </div>
 
+            <div className="sg-list-scroll">
             {filteredAsr.length === 0 ? (
-              <Empty description="暂无转录记录，粘贴链接或选择本地文件即可提取完整文案与时间轴字幕" />
+              <div className="sg-well" style={{ borderRadius: 12, padding: '8px 12px' }}>
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无转录记录，粘贴链接或选择本地文件即可提取完整文案与时间轴字幕" />
+              </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {filteredAsr.map((rec) => (
                   <div
                     key={rec.id}
-                    className="sg-glass-subtle"
-                    style={{ padding: '12px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}
+                    className="sg-well"
+                    data-vb-list-row="true"
+                    style={{ padding: '12px 14px', borderRadius: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}
                   >
                     <div style={{ flex: 1, minWidth: 240 }}>
                       <div style={{ fontWeight: 600, fontSize: 13.5 }}>{rec.title}</div>
@@ -540,28 +547,33 @@ export default function CopywritingSpace() {
                 ))}
               </div>
             )}
+            </div>
           </div>
         </div>
       )}
 
       {/* ================= TAB 2: 提取官方字幕 ================= */}
       {tab === 'official' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="sg-panel">
           <div className="sg-glass" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ fontSize: 13, color: 'var(--sg-text-2)' }}>
               适合 YouTube / Bilibili / TikTok 等带有官方/自动字幕的视频链接，秒级直出；若无官方字幕，可一键转入「视频转文字」。
             </div>
             <Input.TextArea
+              allowClear
               rows={4}
+              className="sg-well-input"
               placeholder="请输入视频 URL，每行一个（支持 YouTube / Bilibili / TikTok）"
               value={offUrls}
               onChange={(e) => setOffUrls(e.target.value)}
+              style={{ background: 'var(--sg-well)', borderRadius: 12, padding: '10px 12px', fontSize: 13.5, lineHeight: 1.6 }}
             />
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
               <Space wrap>
                 <span>
                   优先语言：
                   <Input
+                    allowClear
                     size="small"
                     value={offLangs}
                     onChange={(e) => setOffLangs(e.target.value)}
@@ -581,16 +593,18 @@ export default function CopywritingSpace() {
             </div>
           </div>
 
-          <div className="sg-glass" style={{ padding: 16 }}>
+          <div className="sg-glass sg-list-card" style={{ padding: 16 }}>
+            <div className="sg-list-scroll">
             {offRecords.length === 0 ? (
-              <Empty description="当前还没有提取任务，粘贴链接即可一键拉取官方字幕" />
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前还没有提取任务，粘贴链接即可一键拉取官方字幕" />
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {offRecords.map((rec) => (
                   <div
                     key={rec.id}
-                    className="sg-glass-subtle"
-                    style={{ padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}
+                    className="sg-well"
+                    data-vb-list-row="true"
+                    style={{ padding: '10px 14px', borderRadius: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}
                   >
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontWeight: 500, fontSize: 13 }}>{rec.title}</div>
@@ -623,19 +637,25 @@ export default function CopywritingSpace() {
                 ))}
               </div>
             )}
+            </div>
           </div>
         </div>
       )}
 
       {/* ================= TAB 3: 多平台博主主页批量转文字 ================= */}
       {tab === 'creator' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="sg-panel">
           <div className="sg-glass" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-              <div>
-                <div style={{ fontWeight: 650, fontSize: 15 }}>多平台博主视频批量转文字（抖音 · B站 · YouTube · 小红书）</div>
-                <div style={{ fontSize: 12.5, color: 'var(--sg-text-2)', marginTop: 2 }}>
-                  打开博主主页 → 在内置浏览器浏览加载作品 → 一键采集并批量提取全部文案，方便竞品拆解与知识沉淀
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span className="sg-icon-box tone-violet">
+                  <UserOutlined />
+                </span>
+                <div style={{ minWidth: 0 }}>
+                  <div className="sg-tool-title">{t('多平台博主视频批量转文字', 'Creator Batch Transcription')}</div>
+                  <div style={{ fontSize: 12, color: 'var(--sg-text-3)', marginTop: 2 }}>
+                    {t('抖音 · B站 · YouTube · 小红书：打开博主主页，一键采集并批量提取全部文案', 'Douyin, Bilibili, YouTube & Xiaohongshu creator capture in one click')}
+                  </div>
                 </div>
               </div>
               <div className="sg-subtabs">
@@ -648,14 +668,17 @@ export default function CopywritingSpace() {
               </div>
             </div>
 
-            <div style={{ display: 'flex', gap: 10 }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
               <Input
+                allowClear
                 size="large"
+                className="sg-well-input"
                 placeholder="粘贴博主主页链接，如 https://www.douyin.com/user/xxxxx 或 B站/YouTube 频道链接"
                 value={creatorUrl}
                 onChange={(e) => setCreatorUrl(e.target.value)}
+                style={{ flex: 1, minWidth: 260, height: 44, background: 'var(--sg-well)' }}
               />
-              <button className="sg-primary-btn" onClick={() => void handleCreatorCollect()} style={{ whiteSpace: 'nowrap' }}>
+              <button className="sg-primary-btn" onClick={() => void handleCreatorCollect()} style={{ whiteSpace: 'nowrap', height: 44, borderRadius: 11, padding: '0 20px' }}>
                 <CompassOutlined /> {creatorMode === 'browser' ? '打开并采集' : '直接解析主页'}
               </button>
             </div>
@@ -667,7 +690,7 @@ export default function CopywritingSpace() {
             </div>
           </div>
 
-          <div className="sg-glass" style={{ padding: 16 }}>
+          <div className="sg-glass sg-list-card" style={{ padding: 16 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
               <span style={{ fontWeight: 650 }}>博主批量任务 ({filteredCreators.length})</span>
               <Space>
@@ -680,14 +703,15 @@ export default function CopywritingSpace() {
               </Space>
             </div>
 
+            <div className="sg-list-scroll">
             {filteredCreators.length === 0 ? (
-              <Empty description="还没有博主批量任务。在上方粘贴博主主页链接并采集即可出现在这里。" />
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有博主批量任务。在上方粘贴博主主页链接并采集即可出现在这里。" />
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {filteredCreators.map((ct) => {
                   const doneCnt = ct.items.filter((i) => i.status === 'done').length;
                   return (
-                    <div key={ct.id} className="sg-glass-subtle" style={{ padding: 14 }}>
+                    <div key={ct.id} className="sg-well" data-vb-list-row="true" style={{ padding: 14, borderRadius: 12 }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                         <div>
                           <div style={{ fontWeight: 600, fontSize: 14 }}>
@@ -749,6 +773,7 @@ export default function CopywritingSpace() {
                 })}
               </div>
             )}
+            </div>
           </div>
         </div>
       )}

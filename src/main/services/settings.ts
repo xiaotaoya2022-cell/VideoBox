@@ -6,7 +6,7 @@ import * as path from 'path';
 import { app, safeStorage } from 'electron';
 import { getSetting, setSetting } from './db';
 import type { AppSettings, DockNavItemConfig, ProvidersConfig } from '../../shared/types';
-import { DEFAULT_NAMING_TEMPLATE } from '../../shared/types';
+import { DEFAULT_NAMING_TEMPLATE, DEFAULT_SHORTCUTS } from '../../shared/types';
 
 let cached: AppSettings | null = null;
 
@@ -67,12 +67,13 @@ export function defaultDockConfig(): DockNavItemConfig[] {
   return [
     { id: 'home', visible: true, order: 0 },
     { id: 'downloader', visible: true, order: 1 },
-    { id: 'copywriting', visible: true, order: 2 },
-    { id: 'summary', visible: true, order: 3 },
-    { id: 'subtitle', visible: true, order: 4 },
-    { id: 'avtools', visible: true, order: 5 },
-    { id: 'imagetools', visible: true, order: 6 },
-    { id: 'settings', visible: true, order: 7 }
+    { id: 'summary', visible: true, order: 2 },
+    { id: 'subtitle', visible: true, order: 3 },
+    { id: 'avtools', visible: true, order: 4 },
+    { id: 'imagetools', visible: true, order: 5 },
+    { id: 'copywriting', visible: true, order: 6 },
+    { id: 'assets', visible: true, order: 7 },
+    { id: 'settings', visible: true, order: 8 }
   ];
 }
 
@@ -82,6 +83,7 @@ export function defaultSettings(): AppSettings {
     tempDir: path.join(app.getPath('userData'), 'tmp'),
     maxDownloadQueue: 3,
     chunkConcurrency: 4,
+    defaultQuality: 'best',
     namingTemplate: DEFAULT_NAMING_TEMPLATE,
     proxyMode: 'system',
     proxyUrl: '',
@@ -90,7 +92,8 @@ export function defaultSettings(): AppSettings {
     parseServiceUrl: 'http://127.0.0.1:8721',
     parseServiceToken: 'videobox-local',
     uiLang: 'zh-CN',
-    uiTheme: 'dark',
+    uiTheme: 'light',
+    closeToTray: true,
     cookies: {},
     whisperModel: 'base',
     asrCloudBaseUrl: '',
@@ -101,7 +104,11 @@ export function defaultSettings(): AppSettings {
     llmModel: '',
     activeLlmProvider: 'custom',
     providers: defaultProviders(),
-    dockConfig: defaultDockConfig()
+    dockConfig: defaultDockConfig(),
+    shortcuts: { ...DEFAULT_SHORTCUTS },
+    reduceMotion: 'system',
+    updateChannel: 'stable',
+    autoCheckUpdates: true
   };
 }
 
@@ -166,6 +173,15 @@ function mergeProviders(stored?: Partial<ProvidersConfig>): ProvidersConfig {
   return out;
 }
 
+const SETTINGS_SCHEMA_VERSION = 2;
+const MIGRATION_KEY = '__settings_schema_version';
+
+function migrateDockConfig(stored: DockNavItemConfig[]): DockNavItemConfig[] {
+  const hasAssets = stored.some((i) => i.id === 'assets');
+  if (hasAssets) return stored;
+  return defaultDockConfig();
+}
+
 function parseOr(defaults: AppSettings): AppSettings {
   const out = { ...defaults };
   const raw = getSetting('app_settings');
@@ -176,11 +192,26 @@ function parseOr(defaults: AppSettings): AppSettings {
       out.providers = mergeProviders(stored.providers);
       if (!Array.isArray(stored.dockConfig) || stored.dockConfig.length === 0) {
         out.dockConfig = defaultDockConfig();
+      } else {
+        try {
+          const ver = Number(getSetting(MIGRATION_KEY) || 0);
+          if (ver < SETTINGS_SCHEMA_VERSION) {
+            out.dockConfig = migrateDockConfig(stored.dockConfig);
+            setSetting(MIGRATION_KEY, String(SETTINGS_SCHEMA_VERSION));
+          }
+        } catch {
+          // ignore migration failure
+        }
       }
     } catch {
       // ignore corrupted store
     }
   }
+  if (out.reduceMotion !== 'system' && out.reduceMotion !== 'on' && out.reduceMotion !== 'off') {
+    out.reduceMotion = 'system';
+  }
+  if (out.updateChannel !== 'stable' && out.updateChannel !== 'beta') out.updateChannel = 'stable';
+  if (out.autoCheckUpdates === undefined) out.autoCheckUpdates = true;
   if (out.maxDownloadQueue < 1) out.maxDownloadQueue = 1;
   if (out.maxDownloadQueue > 10) out.maxDownloadQueue = 10;
   if (out.chunkConcurrency < 1) out.chunkConcurrency = 1;

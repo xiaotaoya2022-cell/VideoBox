@@ -10,9 +10,11 @@ import type {
   CreatorTaskRow,
   DiagnosticsReport,
   DownloadTaskRow,
+  EditCommand,
   FlatEntry,
   MediaJobView,
   NamingPreviewVars,
+  NetworkProbeProgress,
   NetworkTestResult,
   ParseResult,
   ParseTaskRow,
@@ -21,7 +23,15 @@ import type {
   SubtitleProjectRow,
   SubtitleStyle,
   SummaryRecordRow,
-  TranscribeResult
+  TranscribeResult,
+  AssetListResult,
+  PrivacyReport,
+  PrivacyClearTarget,
+  PrivacyClearResult,
+  DiagnosticBundleResult,
+  IssueTemplateResult,
+  ChangelogEntry,
+  WorkerStatus
 } from '../shared/types';
 
 export interface VideoBoxApi {
@@ -45,18 +55,65 @@ export interface VideoBoxApi {
   listParseHistory(): Promise<ParseTaskRow[]>;
   getSettings(): Promise<AppSettings>;
   setSettings(patch: Partial<AppSettings>): Promise<AppSettings>;
+  reportBootProgress(percent: number, label?: string): void;
   chooseDirectory(): Promise<string | null>;
   chooseFiles(req?: { title?: string; extensions?: string[]; multi?: boolean }): Promise<string[]>;
   readTextFile(file: string): Promise<{ content?: string; error?: string }>;
   exportLogs(): Promise<{ ok: boolean; path?: string }>;
+  exportConfigBackup(filePath?: string): Promise<{
+    ok: boolean;
+    path?: string;
+    canceled?: boolean;
+    error?: string;
+    prompts?: number;
+    rules?: number;
+    whitelist?: number;
+  }>;
+  importConfigBackup(filePath?: string): Promise<{
+    ok: boolean;
+    canceled?: boolean;
+    error?: string;
+    settingsApplied?: boolean;
+    promptsRestored?: number;
+    adblockApplied?: boolean;
+  }>;
+  openDataDir(): Promise<{ ok: boolean; error?: string }>;
+  checkUpdate(channel?: 'stable' | 'beta'): Promise<{
+    ok: boolean;
+    currentVersion: string;
+    channel?: 'stable' | 'beta';
+    latestVersion?: string;
+    hasUpdate?: boolean;
+    prerelease?: boolean;
+    releaseUrl?: string;
+    publishedAt?: string;
+    notes?: string;
+    assets?: Array<{ name: string; url: string; size: number; kind: string }>;
+    error?: string;
+  }>;
   importCookies(): Promise<{ imported: number; cookies?: Record<string, string> }>;
   exportCookies(): Promise<{ ok: boolean; path?: string }>;
   clearCookies(): Promise<{ cookies: Record<string, string> }>;
   testProvider(req: { providerKey: string; baseUrl?: string; apiKey?: string; model?: string }): Promise<{ ok: boolean; latencyMs: number; message: string }>;
   networkTest(): Promise<NetworkTestResult>;
+  onNetworkProbeProgress(cb: (progress: NetworkProbeProgress) => void): () => void;
   openPath(p: string): Promise<{ ok: boolean; error?: string }>;
   showInFolder(p: string): Promise<{ ok: boolean; error?: string }>;
   openExternal(url: string): Promise<{ ok: boolean; error?: string }>;
+  editCommand(command: EditCommand): Promise<boolean>;
+  assetList(): Promise<AssetListResult>;
+  assetUpdate(req: { id: string; title?: string; note?: string; tags?: string[] }): Promise<unknown>;
+  assetTags(req: { id: string; add?: string; remove?: string }): Promise<unknown>;
+  assetDelete(req: { id: string }): Promise<{ ok: boolean }>;
+  assetExport(req?: { ids?: string[] }): Promise<{ ok: boolean; path?: string; error?: string; count?: number }>;
+  privacyReport(): Promise<PrivacyReport>;
+  privacyClear(target: PrivacyClearTarget): Promise<PrivacyClearResult>;
+  workerStatus(): Promise<WorkerStatus>;
+  workerJournal(): Promise<{ ok: boolean; journal?: unknown; error?: string }>;
+  createDiagnosticBundle(extra?: { error?: string; page?: string }): Promise<DiagnosticBundleResult>;
+  issueTemplate(payload?: { title?: string; description?: string; page?: string; error?: string; parseUrl?: string }): Promise<IssueTemplateResult>;
+  appChangelog(): Promise<ChangelogEntry[]>;
+  openReleaseAsset(url: string): Promise<{ ok: boolean; error?: string }>;
   onTaskUpdate(cb: (row: DownloadTaskRow) => void): () => void;
   onParseUpdate(cb: (row: ParseTaskRow) => void): () => void;
   bridgeInfo(): Promise<{ token: string; port: number; url: string }>;
@@ -85,6 +142,18 @@ export interface VideoBoxApi {
   mediaWaveform(file: string, bars?: number): Promise<{ peaks: number[]; durationSec: number }>;
   mediaExtractFrame(file: string, atSec?: number): Promise<{ ok: boolean; path?: string; error?: string }>;
   onMediaUpdate(cb: (job: MediaJobView) => void): () => void;
+  onTrayNavigate(cb: (payload: { space: string; subTab?: string }) => void): () => void;
+  windowMinimize(): void;
+  windowToggleMaximize(): Promise<boolean>;
+  windowClose(): void;
+  enterLiteMode(): Promise<{ ok: boolean }>;
+  windowIsMaximized(): Promise<boolean>;
+  onWindowState(cb: (state: { maximized: boolean; fullscreen?: boolean }) => void): () => void;
+  loadParseState(): Promise<Record<string, unknown> | null>;
+  saveParseState(snapshot: Record<string, unknown>): Promise<boolean>;
+  loadHomeInput(): Promise<{ text: string; savedAt: number } | null>;
+  saveHomeInput(snapshot: { text: string; savedAt: number }): Promise<boolean>;
+  captureWindowSnapshot(): Promise<{ dataUrl: string; width: number; height: number } | null>;
   danmaku(url: string): Promise<{ srtPath?: string; count?: number; error?: string }>;
   extractOfficialSubtitles(req: { url: string; langs?: string; includeAuto?: boolean; allowDanmakuFallback?: boolean }): Promise<{
     ok: boolean;
@@ -140,9 +209,19 @@ export interface VideoBoxApi {
     language?: string;
     downloadVideo?: boolean;
     downloadQuality?: 'lowest' | 'medium' | 'best';
+    streamId?: string;
   }): Promise<SummaryRecordRow>;
-  regenerateSummary(id: string, promptId?: string | null): Promise<SummaryRecordRow | { error: string }>;
-  askSummary(id: string, question: string): Promise<SummaryRecordRow | { error: string }>;
+  regenerateSummary(id: string, promptId?: string | null, streamId?: string): Promise<SummaryRecordRow | { error: string }>;
+  askSummary(id: string, question: string, streamId?: string): Promise<SummaryRecordRow | { error: string }>;
+  abortAiStream(streamId: string): void;
+  onAiStreamEvent(
+    cb: (event: {
+      streamId: string;
+      type: 'start' | 'delta' | 'done' | 'aborted' | 'error';
+      text?: string;
+      error?: string;
+    }) => void
+  ): () => void;
   deleteSummary(id: string): Promise<boolean>;
   exportSummaryMd(id: string): Promise<{ ok: boolean; path?: string; error?: string }>;
   listCreatorTasks(): Promise<CreatorTaskRow[]>;
@@ -183,14 +262,24 @@ const api: VideoBoxApi = {
   chooseFiles: (req) => ipcRenderer.invoke('app:chooseFiles', req ?? {}),
   readTextFile: (file) => ipcRenderer.invoke('app:readTextFile', { file }),
   exportLogs: () => ipcRenderer.invoke('app:exportLogs'),
+  exportConfigBackup: (filePath) => ipcRenderer.invoke('settings:exportBackup', { filePath }),
+  importConfigBackup: (filePath) => ipcRenderer.invoke('settings:importBackup', { filePath }),
+  openDataDir: () => ipcRenderer.invoke('app:openDataDir'),
+  checkUpdate: (channel) => ipcRenderer.invoke('app:checkUpdate', channel ? { channel } : {}),
   importCookies: () => ipcRenderer.invoke('settings:importCookies'),
   exportCookies: () => ipcRenderer.invoke('settings:exportCookies'),
   clearCookies: () => ipcRenderer.invoke('settings:clearCookies'),
   testProvider: (req) => ipcRenderer.invoke('settings:testProvider', req),
   networkTest: () => ipcRenderer.invoke('network:test'),
+  onNetworkProbeProgress: (cb) => {
+    const handler = (_e: IpcRendererEvent, progress: NetworkProbeProgress) => cb(progress);
+    ipcRenderer.on('network:probe-progress', handler);
+    return () => ipcRenderer.removeListener('network:probe-progress', handler);
+  },
   openPath: (p) => ipcRenderer.invoke('app:openPath', { p }),
   showInFolder: (p) => ipcRenderer.invoke('app:showInFolder', { p }),
   openExternal: (url) => ipcRenderer.invoke('app:openExternal', { url }),
+  editCommand: (command) => ipcRenderer.invoke('app:editCommand', { command }),
   onTaskUpdate: (cb) => {
     const handler = (_e: IpcRendererEvent, row: DownloadTaskRow) => cb(row);
     ipcRenderer.on('task:update', handler);
@@ -229,6 +318,26 @@ const api: VideoBoxApi = {
     ipcRenderer.on('media:update', handler);
     return () => ipcRenderer.removeListener('media:update', handler);
   },
+  onTrayNavigate: (cb) => {
+    const handler = (_e: IpcRendererEvent, payload: { space: string; subTab?: string }) => cb(payload);
+    ipcRenderer.on('app:trayNavigate', handler);
+    return () => ipcRenderer.removeListener('app:trayNavigate', handler);
+  },
+  windowMinimize: () => ipcRenderer.send('window:minimize'),
+  windowToggleMaximize: () => ipcRenderer.invoke('window:toggleMaximize'),
+  windowClose: () => ipcRenderer.send('window:close'),
+  enterLiteMode: () => ipcRenderer.invoke('app:liteMode'),
+  windowIsMaximized: () => ipcRenderer.invoke('window:isMaximized'),
+  onWindowState: (cb) => {
+    const handler = (_e: IpcRendererEvent, state: { maximized: boolean; fullscreen?: boolean }) => cb(state);
+    ipcRenderer.on('app:windowState', handler);
+    return () => ipcRenderer.removeListener('app:windowState', handler);
+  },
+  loadParseState: () => ipcRenderer.invoke('downloader:loadParseState'),
+  saveParseState: (snapshot) => ipcRenderer.invoke('downloader:saveParseState', snapshot),
+  loadHomeInput: () => ipcRenderer.invoke('home:loadInput'),
+  saveHomeInput: (snapshot) => ipcRenderer.invoke('home:saveInput', snapshot),
+  captureWindowSnapshot: () => ipcRenderer.invoke('window:capture-snapshot'),
   danmaku: (url) => ipcRenderer.invoke('subtitle:danmaku', { url }),
   extractOfficialSubtitles: (req) => ipcRenderer.invoke('subtitle:official', req),
   smartExtractSubtitles: (req) => ipcRenderer.invoke('subtitle:smartExtract', req),
@@ -246,8 +355,17 @@ const api: VideoBoxApi = {
   listSummaries: () => ipcRenderer.invoke('summary:list'),
   getSummary: (id) => ipcRenderer.invoke('summary:get', { id }),
   createSummary: (req) => ipcRenderer.invoke('summary:create', req),
-  regenerateSummary: (id, promptId) => ipcRenderer.invoke('summary:regenerate', { id, promptId }),
-  askSummary: (id, question) => ipcRenderer.invoke('summary:ask', { id, question }),
+  regenerateSummary: (id, promptId, streamId) => ipcRenderer.invoke('summary:regenerate', { id, promptId, streamId }),
+  askSummary: (id, question, streamId) => ipcRenderer.invoke('summary:ask', { id, question, streamId }),
+  abortAiStream: (streamId) => ipcRenderer.send('ai:streamAbort', { streamId }),
+  onAiStreamEvent: (cb) => {
+    const handler = (
+      _e: IpcRendererEvent,
+      event: { streamId: string; type: 'start' | 'delta' | 'done' | 'aborted' | 'error'; text?: string; error?: string }
+    ) => cb(event);
+    ipcRenderer.on('ai:streamEvent', handler);
+    return () => ipcRenderer.removeListener('ai:streamEvent', handler);
+  },
   deleteSummary: (id) => ipcRenderer.invoke('summary:delete', { id }),
   exportSummaryMd: (id) => ipcRenderer.invoke('summary:exportMd', { id }),
   listCreatorTasks: () => ipcRenderer.invoke('creator:list'),
@@ -260,7 +378,21 @@ const api: VideoBoxApi = {
   saveCoverAsset: (parseTaskId) => ipcRenderer.invoke('asset:cover', { parseTaskId }),
   saveTextAsset: (req) => ipcRenderer.invoke('asset:saveText', req),
   namingPreview: (template, vars) => ipcRenderer.invoke('naming:preview', { template, vars }),
-  diagnostics: () => ipcRenderer.invoke('sys:diagnostics')
+  reportBootProgress: (percent, label) => ipcRenderer.send('app:bootProgress', { percent, label }),
+  diagnostics: () => ipcRenderer.invoke('sys:diagnostics'),
+  assetList: () => ipcRenderer.invoke('asset:list'),
+  assetUpdate: (req) => ipcRenderer.invoke('asset:update', req),
+  assetTags: (req) => ipcRenderer.invoke('asset:tags', req),
+  assetDelete: (req) => ipcRenderer.invoke('asset:delete', req),
+  assetExport: (req) => ipcRenderer.invoke('asset:export', req ?? {}),
+  privacyReport: () => ipcRenderer.invoke('privacy:report'),
+  privacyClear: (target) => ipcRenderer.invoke('privacy:clear', { target }),
+  workerStatus: () => ipcRenderer.invoke('worker:status'),
+  workerJournal: () => ipcRenderer.invoke('worker:journal'),
+  createDiagnosticBundle: (extra) => ipcRenderer.invoke('app:createDiagnosticBundle', extra ?? {}),
+  issueTemplate: (payload) => ipcRenderer.invoke('app:issueTemplate', payload ?? {}),
+  appChangelog: () => ipcRenderer.invoke('app:changelog'),
+  openReleaseAsset: (url) => ipcRenderer.invoke('app:openReleaseAsset', { url })
 };
 
 contextBridge.exposeInMainWorld('videobox', api);

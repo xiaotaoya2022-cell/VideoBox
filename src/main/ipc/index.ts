@@ -1,7 +1,7 @@
 /**
  * IPC 控制层：全模块受控桥接（payload 一律 zod 校验）。
  */
-import { dialog, ipcMain, shell } from 'electron';
+import { BrowserWindow, app, dialog, ipcMain, shell } from 'electron';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -43,6 +43,7 @@ import {
 } from '../services/media';
 import { renderRelativePath, sanitizeSegment } from '../services/naming';
 import { validatePublicHttpUrl } from '../net/ssrf';
+import { applyConfigBackup, readConfigBackupFile, writeConfigBackupFile } from '../services/configBackup';
 import { bridgeListExtract, VENV_SCRIPTS_DIR } from '../engines/ytdlp/bridge';
 import { detectPlatform } from '../engines/registry';
 import { resolveProxyForPlatform } from '../services/proxy';
@@ -62,6 +63,10 @@ import {
   runCreatorBatchTask
 } from '../services/aiWorkflow';
 import { runAiMediaTask } from '../services/cloudTools';
+import { listAssets, updateAsset, deleteAsset, exportAssets } from '../services/assets';
+import { getPrivacyReport, clearPrivacyTarget } from '../services/privacy';
+import { createDiagnosticBundle, buildIssueTemplate, getChangelog, openExternalSafe } from '../services/diagnostics';
+import { workerManager } from '../services/worker';
 import { aria2ToolDir, ffmpegToolDir } from '../util/proc';
 import { IPC, type DiagnosticsReport } from '../../shared/types';
 
@@ -209,6 +214,7 @@ function registerSettingsIpc(): void {
     tempDir: z.string().min(1).optional(),
     maxDownloadQueue: z.number().int().min(1).max(10).optional(),
     chunkConcurrency: z.number().int().min(1).max(16).optional(),
+    defaultQuality: z.enum(['best', '4k', '2k', '1080p', '720p', '540p', 'audio']).optional(),
     namingTemplate: z.string().min(1).max(500).optional(),
     proxyMode: z.enum(['none', 'system', 'http', 'socks5', 'manual']).optional(),
     proxyUrl: z.string().max(500).optional(),
@@ -218,6 +224,10 @@ function registerSettingsIpc(): void {
     parseServiceToken: z.string().max(500).optional(),
     uiLang: z.string().max(16).optional(),
     uiTheme: z.enum(['dark', 'light']).optional(),
+    closeToTray: z.boolean().optional(),
+    reduceMotion: z.enum(['system', 'on', 'off']).optional(),
+    updateChannel: z.enum(['stable', 'beta']).optional(),
+    autoCheckUpdates: z.boolean().optional(),
     cookies: z.record(z.string(), z.string()).optional(),
     whisperModel: z.string().max(100).optional(),
     asrCloudBaseUrl: z.string().max(500).optional(),
@@ -247,6 +257,16 @@ function registerSettingsIpc(): void {
           subItems: z.record(z.string(), z.boolean()).optional()
         })
       )
+      .optional(),
+    shortcuts: z
+      .object({
+        commandPalette: z.string().max(64).optional(),
+        focusParse: z.string().max(64).optional(),
+        openDownloads: z.string().max(64).optional(),
+        openBrowser: z.string().max(64).optional(),
+        toggleTheme: z.string().max(64).optional(),
+        openSettings: z.string().max(64).optional()
+      })
       .optional()
   });
 
@@ -287,6 +307,175 @@ function registerSettingsIpc(): void {
     const next = updateSettings({ cookies: {} });
     return { cookies: next.cookies };
   });
+  ipcMain.handle('settings:exportBackup', async (_e, payload?: unknown) => {
+    const overridePath =
+      process.env.VIDEOBOX_E2E_BACKUP === '1' && payload && typeof (payload as { filePath?: unknown }).filePath === 'string'
+        ? String((payload as { filePath: string }).filePath)
+        : '';
+    let targetPath = overridePath;
+    if (!targetPath) {
+      const stamp = new Date()
+        .toISOString()
+        .replace(/[-:T]/g, '')
+        .slice(0, 12);
+      const res = await dialog.showSaveDialog({
+        title: '导出 VideoBox 配置备份',
+        defaultPath: path.join(app.getPath('documents'), `VideoBox-配置备份-${stamp}.json`),
+        filters: [{ name: 'VideoBox 配置备份', extensions: ['json'] }]
+      });
+      if (res.canceled || !res.filePath) return { ok: false, canceled: true };
+      targetPath = res.filePath;
+    }
+    try {
+      const backup = writeConfigBackupFile(targetPath);
+      return {
+        ok: true,
+        path: targetPath,
+        prompts: backup.prompts.length,
+        rules: (backup.adblock?.customRules || []).length,
+        whitelist: (backup.adblock?.whitelist || []).length
+      };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  });
+  ipcMain.handle('settings:importBackup', async (_e, payload?: unknown) => {
+    const overridePath =
+      process.env.VIDEOBOX_E2E_BACKUP === '1' && payload && typeof (payload as { filePath?: unknown }).filePath === 'string'
+        ? String((payload as { filePath: string }).filePath)
+        : '';
+    let sourcePath = overridePath;
+    if (!sourcePath) {
+      const res = await dialog.showOpenDialog({
+        title: '选择 VideoBox 配置备份文件',
+        filters: [{ name: 'VideoBox 配置备份', extensions: ['json'] }],
+        properties: ['openFile']
+      });
+      if (res.canceled || res.filePaths.length === 0) return { ok: false, canceled: true };
+      sourcePath = res.filePaths[0];
+    }
+    try {
+      const raw = readConfigBackupFile(sourcePath);
+      const applied = await applyConfigBackup(raw);
+      return { ok: true, ...applied };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  });
+  ipcMain.handle('app:openDataDir', async () => {
+    try {
+      const dir = app.getPath('userData');
+      fs.mkdirSync(dir, { recursive: true });
+      const error = await shell.openPath(dir);
+      return { ok: !error, error: error || undefined };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  });
+  ipcMain.handle(IPC.appCheckUpdate, async (_e, payload: unknown) => {
+    const currentVersion = app.getVersion();
+    const repo = 'xiaotaoya2022-cell/VideoBox';
+    const channel: 'stable' | 'beta' = z
+      .object({ channel: z.enum(['stable', 'beta']).optional() })
+      .optional()
+      .parse(payload ?? {})?.channel ?? (getSettings().updateChannel === 'beta' ? 'beta' : 'stable');
+    const base = { ok: false, currentVersion, channel };
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 12000);
+      let res: Response;
+      try {
+        const endpoint =
+          channel === 'beta'
+            ? `https://api.github.com/repos/${repo}/releases?per_page=10`
+            : `https://api.github.com/repos/${repo}/releases/latest`;
+        res = await fetch(endpoint, {
+          signal: ctrl.signal,
+          headers: {
+            Accept: 'application/vnd.github+json',
+            'User-Agent': `VideoBox/${currentVersion}`
+          }
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+      if (res.status === 404) {
+        return { ...base, error: 'GitHub 仓库尚未发布 Release，或仓库当前未公开' };
+      }
+      if (!res.ok) return { ...base, error: `GitHub HTTP ${res.status}` };
+      const json = (await res.json()) as unknown;
+      type GhRelease = {
+        tag_name?: string;
+        name?: string;
+        html_url?: string;
+        published_at?: string;
+        body?: string;
+        prerelease?: boolean;
+        draft?: boolean;
+        assets?: Array<{ name?: string; browser_download_url?: string; size?: number }>;
+      };
+      let data: GhRelease;
+      if (Array.isArray(json)) {
+        const list = (json as GhRelease[]).filter((r) => !r.draft && r.tag_name);
+        // 抢先体验通道：优先预发布，否则退回最新正式版
+        const pick = list.find((r) => r.prerelease) ?? list[0];
+        if (!pick) return { ...base, error: '尚未发布可用版本' };
+        data = pick;
+      } else {
+        data = json as GhRelease;
+      }
+      const latestVersion = String(data.tag_name || data.name || '').replace(/^v/i, '').trim();
+      if (!latestVersion) return { ...base, error: '未找到有效的版本标签' };
+      const parseVer = (v: string): number[] =>
+        v
+          .replace(/^v/i, '')
+          .split(/[.-]/)
+          .map((n) => parseInt(n, 10) || 0);
+      const cur = parseVer(currentVersion);
+      const lat = parseVer(latestVersion);
+      let hasUpdate = false;
+      for (let i = 0; i < Math.max(cur.length, lat.length); i += 1) {
+        const a = cur[i] ?? 0;
+        const b = lat[i] ?? 0;
+        if (b > a) {
+          hasUpdate = true;
+          break;
+        }
+        if (b < a) break;
+      }
+      const kindOf = (name: string): string => {
+        const n = name.toLowerCase();
+        if (n.includes('online')) return '在线安装器';
+        if (n.includes('offline')) return '离线完整包';
+        if (n.includes('core')) return '核心安装器';
+        if (n.includes('sha256')) return '校验文件';
+        return '其他资产';
+      };
+      const assets = (data.assets || [])
+        .filter((a) => a.name && a.browser_download_url)
+        .map((a) => ({
+          name: a.name as string,
+          url: a.browser_download_url as string,
+          size: Number(a.size || 0),
+          kind: kindOf(a.name as string)
+        }));
+      return {
+        ok: true,
+        currentVersion,
+        channel,
+        latestVersion,
+        hasUpdate,
+        prerelease: Boolean(data.prerelease),
+        releaseUrl: data.html_url || `https://github.com/${repo}/releases/latest`,
+        publishedAt: data.published_at,
+        notes: typeof data.body === 'string' ? data.body.slice(0, 1800) : '',
+        assets
+      };
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      return { ...base, error: `检查更新失败：${msg}` };
+    }
+  });
   ipcMain.handle(IPC.settingsTestProvider, async (_e, payload: unknown) => {
     const req = z
       .object({
@@ -299,7 +488,15 @@ function registerSettingsIpc(): void {
     const { testProviderConfig } = await import('../services/llm');
     return testProviderConfig(req.providerKey, req);
   });
-  ipcMain.handle(IPC.networkTest, () => runNetworkTest());
+  ipcMain.handle(IPC.networkTest, (ev) =>
+    runNetworkTest((progress) => {
+      try {
+        if (!ev.sender.isDestroyed()) ev.sender.send(IPC.networkProbeProgress, progress);
+      } catch {
+        /* 窗口已销毁时忽略进度推送 */
+      }
+    })
+  );
 }
 
 function registerBridgeAndBrowserIpc(): void {
@@ -521,6 +718,63 @@ function registerSubtitleIpc(): void {
 }
 
 function registerAiAndWorkflowIpc(): void {
+  const activeStreams = new Map<string, AbortController>();
+
+  const openStream = (sender: Electron.WebContents, streamId?: string) => {
+    if (!streamId) {
+      return {
+        signal: undefined as AbortSignal | undefined,
+        aborted: () => false,
+        emit: (_payload: Record<string, unknown>) => undefined,
+        finish: () => undefined
+      };
+    }
+    const ctrl = new AbortController();
+    activeStreams.set(streamId, ctrl);
+    const emit = (payload: Record<string, unknown>): void => {
+      try {
+        if (!sender.isDestroyed()) sender.send(IPC.aiStreamEvent, { streamId, ...payload });
+      } catch {
+        // ignore
+      }
+    };
+    const onDestroyed = (): void => {
+      try {
+        ctrl.abort();
+      } catch {
+        // ignore
+      }
+      activeStreams.delete(streamId);
+    };
+    sender.once('destroyed', onDestroyed);
+    return {
+      signal: ctrl.signal,
+      aborted: () => ctrl.signal.aborted,
+      emit,
+      finish: () => {
+        activeStreams.delete(streamId);
+        try {
+          sender.removeListener('destroyed', onDestroyed);
+        } catch {
+          // ignore
+        }
+      }
+    };
+  };
+
+  ipcMain.on(IPC.aiStreamAbort, (_e, payload: unknown) => {
+    const streamId = String((payload as { streamId?: unknown })?.streamId ?? '');
+    if (!streamId) return;
+    const ctrl = activeStreams.get(streamId);
+    if (ctrl) {
+      try {
+        ctrl.abort();
+      } catch {
+        // ignore
+      }
+    }
+  });
+
   const transcribeSchema = z.object({
     file: z.string().min(1),
     provider: z.enum(['local', 'cloud', 'auto']).default('auto'),
@@ -636,7 +890,7 @@ function registerAiAndWorkflowIpc(): void {
     const { id } = z.object({ id: z.string().min(1) }).parse(payload);
     return getSummaryRecord(id) ?? null;
   });
-  ipcMain.handle(IPC.summaryCreate, async (_e, payload: unknown) => {
+  ipcMain.handle(IPC.summaryCreate, async (e, payload: unknown) => {
     const req = z
       .object({
         sourceType: z.enum(['url', 'file', 'text']),
@@ -647,25 +901,75 @@ function registerAiAndWorkflowIpc(): void {
         asrProvider: z.enum(['local', 'cloud', 'auto']).optional(),
         language: z.string().optional(),
         downloadVideo: z.boolean().optional(),
-        downloadQuality: z.enum(['lowest', 'medium', 'best']).optional()
+        downloadQuality: z.enum(['lowest', 'medium', 'best']).optional(),
+        streamId: z.string().min(1).max(64).optional()
       })
       .parse(payload);
-    return createAndRunSummary(req);
-  });
-  ipcMain.handle(IPC.summaryRegenerate, async (_e, payload: unknown) => {
-    const { id, promptId } = z.object({ id: z.string().min(1), promptId: z.string().nullable().optional() }).parse(payload);
+    const stream = openStream(e.sender, req.streamId);
+    if (req.streamId) stream.emit({ type: 'start' });
     try {
-      return await regenerateSummary(id, promptId);
-    } catch (e) {
-      return { error: e instanceof Error ? e.message : String(e) };
+      const { streamId: _streamId, ...input } = req;
+      const rec = await createAndRunSummary(input, {
+        signal: stream.signal,
+        onDelta: req.streamId ? (d) => stream.emit({ type: 'delta', text: d }) : undefined
+      });
+      if (req.streamId) {
+        if (rec.status === 'failed') stream.emit({ type: 'error', error: rec.error || '总结失败' });
+        else stream.emit({ type: stream.aborted() ? 'aborted' : 'done' });
+      }
+      return rec;
+    } finally {
+      stream.finish();
     }
   });
-  ipcMain.handle(IPC.summaryAsk, async (_e, payload: unknown) => {
-    const { id, question } = z.object({ id: z.string().min(1), question: z.string().min(1).max(4000) }).parse(payload);
+  ipcMain.handle(IPC.summaryRegenerate, async (e, payload: unknown) => {
+    const { id, promptId, streamId } = z
+      .object({
+        id: z.string().min(1),
+        promptId: z.string().nullable().optional(),
+        streamId: z.string().min(1).max(64).optional()
+      })
+      .parse(payload);
+    const stream = openStream(e.sender, streamId);
+    if (streamId) stream.emit({ type: 'start' });
     try {
-      return await askAboutSummary(id, question);
-    } catch (e) {
-      return { error: e instanceof Error ? e.message : String(e) };
+      const rec = await regenerateSummary(id, promptId, {
+        signal: stream.signal,
+        onDelta: streamId ? (d) => stream.emit({ type: 'delta', text: d }) : undefined
+      });
+      if (streamId) stream.emit({ type: stream.aborted() ? 'aborted' : 'done' });
+      return rec;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (streamId) stream.emit({ type: stream.aborted() ? 'aborted' : 'error', error: msg });
+      return { error: msg };
+    } finally {
+      stream.finish();
+    }
+  });
+  ipcMain.handle(IPC.summaryAsk, async (e, payload: unknown) => {
+    const { id, question, streamId } = z
+      .object({
+        id: z.string().min(1),
+        question: z.string().min(1).max(4000),
+        streamId: z.string().min(1).max(64).optional()
+      })
+      .parse(payload);
+    const stream = openStream(e.sender, streamId);
+    if (streamId) stream.emit({ type: 'start' });
+    try {
+      const rec = await askAboutSummary(id, question, {
+        signal: stream.signal,
+        onDelta: streamId ? (d) => stream.emit({ type: 'delta', text: d }) : undefined
+      });
+      if (streamId) stream.emit({ type: stream.aborted() ? 'aborted' : 'done' });
+      return rec;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (streamId) stream.emit({ type: stream.aborted() ? 'aborted' : 'error', error: msg });
+      return { error: msg };
+    } finally {
+      stream.finish();
     }
   });
   ipcMain.handle(IPC.summaryDelete, (_e, payload: unknown) => {
@@ -786,6 +1090,145 @@ function registerAppAndDiagnosticsIpc(): void {
     const { file } = z.object({ file: z.string().min(1) }).parse(payload);
     if (!fs.existsSync(file)) return { error: '文件不存在' };
     return { content: fs.readFileSync(file, 'utf-8').slice(0, 500000) };
+  });
+  ipcMain.handle(IPC.appEditCommand, (e, payload: unknown) => {
+    const { command } = z
+      .object({ command: z.enum(['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll']) })
+      .parse(payload);
+    const wc = e.sender;
+    switch (command) {
+      case 'undo':
+        wc.undo();
+        break;
+      case 'redo':
+        wc.redo();
+        break;
+      case 'cut':
+        wc.cut();
+        break;
+      case 'copy':
+        wc.copy();
+        break;
+      case 'paste':
+        wc.paste();
+        break;
+      case 'selectAll':
+        wc.selectAll();
+        break;
+    }
+    return true;
+  });
+  ipcMain.on(IPC.windowMinimize, (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    if (win && !win.isDestroyed()) win.minimize();
+  });
+  ipcMain.handle(IPC.windowToggleMaximize, (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    if (!win || win.isDestroyed()) return false;
+    if (win.isFullScreen()) win.setFullScreen(false);
+    else if (win.isMaximized()) win.unmaximize();
+    else win.maximize();
+    return win.isMaximized();
+  });
+  ipcMain.on(IPC.windowClose, (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    if (win && !win.isDestroyed()) win.close();
+  });
+  ipcMain.handle(IPC.windowIsMaximized, (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    return win && !win.isDestroyed() ? win.isMaximized() || win.isFullScreen() : false;
+  });
+  // 轻量模式（对标 MEMORA）：收起主窗口至系统托盘，并让界面暂停重绘（1fps）释放 GPU/CPU，
+  // 下载、转写、字幕压制等后台任务照常进行；再次从托盘恢复显示时自动回到 60fps。
+  ipcMain.handle(IPC.appLiteMode, (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    if (!win || win.isDestroyed()) return { ok: false };
+    try {
+      win.webContents.setBackgroundThrottling(true);
+      if (typeof win.webContents.setFrameRate === 'function') win.webContents.setFrameRate(1);
+    } catch {
+      /* 某些环境不支持帧率限制时忽略 */
+    }
+    const restoreFrameRate = (): void => {
+      try {
+        if (!win.isDestroyed() && typeof win.webContents.setFrameRate === 'function') win.webContents.setFrameRate(60);
+      } catch {
+        /* ignore */
+      }
+    };
+    win.once('show', restoreFrameRate);
+    win.once('restore', restoreFrameRate);
+    win.once('focus', restoreFrameRate);
+    try {
+      win.hide();
+    } catch {
+      return { ok: false };
+    }
+    return { ok: true };
+  });
+  // 下载器解析页 UI 快照（输入框链接 + 解析结果）：落盘到 userData，完全重启后恢复
+  const parseStateFile = (): string => path.join(app.getPath('userData'), 'downloader-parse-state.json');
+  ipcMain.handle(IPC.downloaderLoadParseState, () => {
+    try {
+      const raw = fs.readFileSync(parseStateFile(), 'utf-8');
+      const obj = JSON.parse(raw) as unknown;
+      return obj && typeof obj === 'object' ? obj : null;
+    } catch {
+      return null;
+    }
+  });
+  ipcMain.handle(IPC.downloaderSaveParseState, (_e, payload: unknown) => {
+    try {
+      if (!payload || typeof payload !== 'object') return false;
+      const text = JSON.stringify(payload);
+      if (text.length > 3_000_000) return false;
+      const file = parseStateFile();
+      const tmp = `${file}.tmp`;
+      fs.writeFileSync(tmp, text, 'utf-8');
+      fs.renameSync(tmp, file);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  // 首页万能输入框内容：每次输入/粘贴即时落盘，重启恢复；点击 × 清空后落盘为空
+  const homeInputFile = (): string => path.join(app.getPath('userData'), 'home-input.json');
+  ipcMain.handle(IPC.homeLoadInput, () => {
+    try {
+      const raw = fs.readFileSync(homeInputFile(), 'utf-8');
+      const obj = JSON.parse(raw) as unknown;
+      if (typeof obj === 'string') return { text: obj, savedAt: 0 };
+      if (obj && typeof obj === 'object') {
+        const rec = obj as Record<string, unknown>;
+        if (typeof rec.text === 'string') {
+          return { text: rec.text, savedAt: typeof rec.savedAt === 'number' ? rec.savedAt : 0 };
+        }
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  });
+  ipcMain.handle(IPC.homeSaveInput, (_e, payload: unknown) => {
+    try {
+      let text = '';
+      let savedAt = Date.now();
+      if (typeof payload === 'string') {
+        text = payload;
+      } else if (payload && typeof payload === 'object') {
+        const rec = payload as Record<string, unknown>;
+        if (typeof rec.text === 'string') text = rec.text;
+        if (typeof rec.savedAt === 'number' && Number.isFinite(rec.savedAt)) savedAt = rec.savedAt;
+      }
+      if (text.length > 100_000) text = text.slice(0, 100_000);
+      const file = homeInputFile();
+      const tmp = `${file}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ text, savedAt }), 'utf-8');
+      fs.renameSync(tmp, file);
+      return true;
+    } catch {
+      return false;
+    }
   });
   ipcMain.handle(IPC.appExportLogs, () => {
     const dir = path.join(getSettings().downloadDir, 'diagnostics');
@@ -925,6 +1368,88 @@ function registerAppAndDiagnosticsIpc(): void {
   });
 }
 
+function registerAssetPrivacyIpc(): void {
+  ipcMain.handle(IPC.assetList, () => listAssets());
+  ipcMain.handle(IPC.assetUpdate, (_e, payload: unknown) => {
+    const req = z
+      .object({
+        id: z.string().min(1),
+        title: z.string().max(240).optional(),
+        note: z.string().max(2000).optional(),
+        tags: z.array(z.string().max(32)).max(24).optional()
+      })
+      .parse(payload);
+    return updateAsset(req.id, { title: req.title, tags: req.tags, note: req.note });
+  });
+  ipcMain.handle(IPC.assetTags, (_e, payload: unknown) => {
+    const req = z
+      .object({
+        id: z.string().min(1),
+        add: z.string().max(32).optional(),
+        remove: z.string().max(32).optional()
+      })
+      .parse(payload);
+    const all = listAssets().items;
+    const cur = all.find((a) => a.id === req.id);
+    if (!cur) return null;
+    let tags = [...cur.tags];
+    if (req.add) tags.push(req.add);
+    if (req.remove) tags = tags.filter((t) => t !== req.remove);
+    return updateAsset(req.id, { tags });
+  });
+  ipcMain.handle(IPC.assetDelete, (_e, payload: unknown) => {
+    const { id } = z.object({ id: z.string().min(1) }).parse(payload);
+    return { ok: deleteAsset(id) };
+  });
+  ipcMain.handle(IPC.assetExport, (_e, payload: unknown) => {
+    const { ids } = z.object({ ids: z.array(z.string()).optional() }).parse(payload ?? {});
+    return exportAssets(ids);
+  });
+  ipcMain.handle(IPC.privacyReport, () => getPrivacyReport());
+  ipcMain.handle(IPC.privacyClear, async (_e, payload: unknown) => {
+    const { target } = z
+      .object({ target: z.enum(['temp', 'logs', 'diagnostics', 'browser', 'finishedDownloads']) })
+      .parse(payload);
+    return clearPrivacyTarget(target);
+  });
+  ipcMain.handle(IPC.workerStatus, () => workerManager.status());
+  ipcMain.handle(IPC.workerJournal, () => {
+    try {
+      const file = workerManager.journalPath;
+      if (!fs.existsSync(file)) return { ok: true, journal: { jobs: {} } };
+      const text = fs.readFileSync(file, 'utf8');
+      return { ok: true, journal: JSON.parse(text) as unknown };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  });
+  ipcMain.handle(IPC.appCreateDiagnosticBundle, (_e, payload: unknown) => {
+    const extra = z
+      .object({ error: z.string().max(4000).optional(), page: z.string().max(200).optional() })
+      .optional()
+      .parse(payload ?? {});
+    return createDiagnosticBundle(extra);
+  });
+  ipcMain.handle(IPC.appIssueTemplate, (_e, payload: unknown) => {
+    const req = z
+      .object({
+        title: z.string().max(200).optional(),
+        description: z.string().max(4000).optional(),
+        page: z.string().max(200).optional(),
+        error: z.string().max(4000).optional(),
+        parseUrl: z.string().max(2048).optional()
+      })
+      .optional()
+      .parse(payload ?? {});
+    return buildIssueTemplate(req);
+  });
+  ipcMain.handle(IPC.appChangelog, () => getChangelog());
+  ipcMain.handle(IPC.appOpenReleaseAsset, async (_e, payload: unknown) => {
+    const { url } = z.object({ url: z.string().url().max(2048) }).parse(payload);
+    return openExternalSafe(url);
+  });
+}
+
 function tcpProbe(host: string, port: number, timeoutMs: number): Promise<boolean> {
   return new Promise((resolve) => {
     const sock = new net.Socket();
@@ -952,4 +1477,5 @@ export function registerIpc(): void {
   registerSubtitleIpc();
   registerAiAndWorkflowIpc();
   registerAppAndDiagnosticsIpc();
+  registerAssetPrivacyIpc();
 }

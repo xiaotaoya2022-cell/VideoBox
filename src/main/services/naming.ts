@@ -28,15 +28,19 @@ const RESERVED_NAMES = new Set([
   'LPT1', 'LPT2', 'LPT3', 'LPT4', 'LPT5', 'LPT6', 'LPT7', 'LPT8', 'LPT9'
 ]);
 
-/** 单段清洗：控制字符去除，非法字符→_，去首尾空白与点，保留名加前缀，超长截断 */
+/** 单段清洗：控制字符去除，非法字符→_，去首尾空白与点，保留名加前缀，超长截断（保留扩展名） */
 export function sanitizeSegment(seg: string, maxLen = 120): string {
   let s = seg.replace(/[\u0000-\u001f]/g, '').replace(ILLEGAL_CHARS, '_').trim();
   s = s.replace(/[\s.]+$/g, '');
   if (!s) s = '_';
-  const stem = s.slice(0, maxLen);
-  const stemNoExt = stem.replace(/\.[^.]*$/, '');
-  if (RESERVED_NAMES.has(stemNoExt.toUpperCase())) s = `_${stem}`;
-  else s = stem;
+  if (s.length > maxLen) {
+    // 长标题截断时保留结尾的真实扩展名（如 .mp4 / .webp），避免下载文件名没有后缀
+    const extMatch = s.match(/(\.[A-Za-z0-9]{1,8})$/);
+    const suffix = extMatch ? extMatch[1] : '';
+    s = s.slice(0, Math.max(1, maxLen - suffix.length)) + suffix;
+  }
+  const stemNoExt = s.replace(/\.[^.]*$/, '');
+  if (RESERVED_NAMES.has(stemNoExt.toUpperCase())) s = `_${s}`;
   return s.replace(/[\s.]+$/g, '') || '_';
 }
 
@@ -82,21 +86,37 @@ export function renderRelativePath(template: string, vars: NamingVars): string {
   const cleaned = segments.filter((s) => s.length > 0);
   if (cleaned.length === 0) cleaned.push('_');
   const last = cleaned[cleaned.length - 1];
-  if (!path.extname(last)) {
+  // 只有形如 ".mp4" 的结尾才算已有扩展名；标题截断后残留的 ".3 加入了…" 不算
+  if (!/\.[A-Za-z0-9]{1,8}$/.test(last)) {
     cleaned[cleaned.length - 1] = `${last}.${sanitizeSegment(vars.ext || vars.extension || 'bin', 10)}`;
   }
   return cleaned.join(path.sep);
 }
 
-/** 目标已存在时插入 -1/-2… 后缀（保留扩展名） */
-export function dedupePath(absPath: string): string {
-  if (!fs.existsSync(absPath)) return absPath;
+/** 在渲染后的相对路径中插入作品归档子文件夹：<platform>/<作品名>/<原路径>；模板不含平台段时自动补上平台目录 */
+export function insertSubfolder(relPath: string, platform: string, subfolder: string): string {
+  const sub = sanitizeSegment(subfolder, 60);
+  const plat = platform || 'other';
+  const parts = relPath.split(path.sep);
+  const pIdx = parts.findIndex((part) => part.toLowerCase() === plat.toLowerCase());
+  if (pIdx >= 0) {
+    parts.splice(pIdx + 1, 0, sub);
+  } else {
+    parts.unshift(plat, sub);
+  }
+  return parts.join(path.sep);
+}
+
+/** 目标已存在（或 isTaken 判定被占用）时插入 -1/-2… 后缀（保留扩展名） */
+export function dedupePath(absPath: string, isTaken?: (candidate: string) => boolean): string {
+  const taken = (p: string): boolean => fs.existsSync(p) || (isTaken ? isTaken(p) : false);
+  if (!taken(absPath)) return absPath;
   const dir = path.dirname(absPath);
   const ext = path.extname(absPath);
   const stem = path.basename(absPath, ext);
   for (let i = 1; i < 10000; i++) {
     const candidate = path.join(dir, `${stem}-${i}${ext}`);
-    if (!fs.existsSync(candidate)) return candidate;
+    if (!taken(candidate)) return candidate;
   }
   return absPath;
 }

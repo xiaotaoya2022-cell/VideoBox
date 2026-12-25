@@ -13,7 +13,7 @@ import {
   upsertSummaryRecord
 } from './db';
 import { getSettings } from './settings';
-import { summarizeTranscript, chatAbout } from './llm';
+import { summarizeTranscript, chatAbout, streamChat, streamSummarizeTranscript } from './llm';
 import { smartExtractUrl } from './subtitles';
 import { transcribeCloud, transcribeLocal } from './transcribe';
 import { taskManager } from './taskQueue';
@@ -54,9 +54,18 @@ export interface CreateSummaryInput {
   downloadQuality?: 'lowest' | 'medium' | 'best';
 }
 
-export async function createAndRunSummary(input: CreateSummaryInput): Promise<SummaryRecordRow> {
+export interface SummaryStreamHooks {
+  onDelta?: (delta: string) => void;
+  signal?: AbortSignal;
+}
+
+export async function createAndRunSummary(
+  input: CreateSummaryInput,
+  hooks: SummaryStreamHooks = {}
+): Promise<SummaryRecordRow> {
   const prompt = pickPromptContent(input.promptId);
   const id = crypto.randomUUID();
+  let partialMd = '';
   const initialTitle =
     input.title?.trim() ||
     (input.sourceType === 'file'
@@ -162,25 +171,68 @@ export async function createAndRunSummary(input: CreateSummaryInput): Promise<Su
     if (!material.trim()) {
       throw new Error('未获取到可总结的字幕或文本内容');
     }
-    const md = await summarizeTranscript(material, prompt.content);
+    let md: string;
+    if (hooks.onDelta) {
+      md = await streamSummarizeTranscript(
+        material,
+        prompt.content,
+        (d) => {
+          partialMd += d;
+          hooks.onDelta?.(d);
+        },
+        { signal: hooks.signal }
+      );
+    } else {
+      md = await summarizeTranscript(material, prompt.content);
+    }
     return upsertSummaryRecord({ ...rec, summaryMd: md, status: 'done', error: null });
   } catch (e) {
+    // 用户主动停止：保留已生成的半截总结
+    if (hooks.signal?.aborted && partialMd.trim()) {
+      return upsertSummaryRecord({ ...rec, summaryMd: partialMd, status: 'done', error: null });
+    }
     const msg = e instanceof Error ? e.message : String(e);
     return upsertSummaryRecord({ ...rec, status: 'failed', error: msg });
   }
 }
 
-export async function regenerateSummary(id: string, promptId?: string | null): Promise<SummaryRecordRow> {
+export async function regenerateSummary(
+  id: string,
+  promptId?: string | null,
+  hooks: SummaryStreamHooks = {}
+): Promise<SummaryRecordRow> {
   const cur = getSummaryRecord(id);
   if (!cur) throw new Error('总结记录不存在');
   const prompt = pickPromptContent(promptId ?? cur.promptId);
   const material = formatTimestampedText(cur.transcript, cur.rawText);
   if (!material.trim()) throw new Error('该记录没有可用文本内容');
-  const md = await summarizeTranscript(material, prompt.content);
-  return upsertSummaryRecord({ ...cur, promptId: prompt.id, summaryMd: md, status: 'done', error: null });
+  let partial = '';
+  try {
+    const md = hooks.onDelta
+      ? await streamSummarizeTranscript(
+          material,
+          prompt.content,
+          (d) => {
+            partial += d;
+            hooks.onDelta?.(d);
+          },
+          { signal: hooks.signal }
+        )
+      : await summarizeTranscript(material, prompt.content);
+    return upsertSummaryRecord({ ...cur, promptId: prompt.id, summaryMd: md, status: 'done', error: null });
+  } catch (e) {
+    if (hooks.signal?.aborted && partial.trim()) {
+      return upsertSummaryRecord({ ...cur, promptId: prompt.id, summaryMd: partial, status: 'done', error: null });
+    }
+    throw e;
+  }
 }
 
-export async function askAboutSummary(id: string, question: string): Promise<SummaryRecordRow> {
+export async function askAboutSummary(
+  id: string,
+  question: string,
+  hooks: SummaryStreamHooks = {}
+): Promise<SummaryRecordRow> {
   const cur = getSummaryRecord(id);
   if (!cur) throw new Error('总结记录不存在');
   const material = formatTimestampedText(cur.transcript, cur.rawText).slice(0, 20000);
@@ -195,7 +247,24 @@ export async function askAboutSummary(id: string, question: string): Promise<Sum
     ...cur.chat.slice(-8).map((c) => ({ role: c.role, content: c.content })),
     { role: 'user' as const, content: question }
   ];
-  const answer = await chatAbout(messages);
+  let answer = '';
+  if (hooks.onDelta) {
+    try {
+      answer = await streamChat(
+        messages,
+        (d) => {
+          answer += d;
+          hooks.onDelta?.(d);
+        },
+        { temperature: 0.4, signal: hooks.signal }
+      );
+    } catch (e) {
+      // 用户主动停止且已有部分回答：保留半截回答入库
+      if (!(hooks.signal?.aborted && answer.trim())) throw e;
+    }
+  } else {
+    answer = await chatAbout(messages);
+  }
   const nextChat = [
     ...cur.chat,
     { role: 'user' as const, content: question, ts: Date.now() },

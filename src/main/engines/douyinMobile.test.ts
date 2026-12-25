@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeDouyinShareTarget, parseDouyinRouterHtml } from './douyinMobile';
+import { extractDouyinArticleId, imageExtFromUrl, normalizeDouyinShareTarget, parseDouyinRouterHtml } from './douyinMobile';
 
 describe('douyinMobile parser', () => {
   it('parses video _ROUTER_DATA and rewrites playwm to watermark-free play', () => {
@@ -132,5 +132,114 @@ describe('douyinMobile parser', () => {
     expect(normalizeDouyinShareTarget('https://v.douyin.com/tuWLJEIDQ5g/')).toBe(
       'https://v.douyin.com/tuWLJEIDQ5g/'
     );
+    expect(normalizeDouyinShareTarget('https://www.douyin.com/article/7607365163280387362?from=share')).toBe(
+      'https://www.douyin.com/article/7607365163280387362'
+    );
+    expect(normalizeDouyinShareTarget('https://www.douyin.com/discover?modal_id=7707669953352076582')).toBe(
+      'https://www.iesdouyin.com/share/video/7707669953352076582/'
+    );
+    expect(normalizeDouyinShareTarget('https://m.douyin.com/share/note/987654321')).toBe(
+      'https://www.iesdouyin.com/share/note/987654321/'
+    );
+  });
+
+  it('extracts article id from douyin long article urls', () => {
+    expect(extractDouyinArticleId('https://www.douyin.com/article/7607365163280387362?x=1')).toBe(
+      '7607365163280387362'
+    );
+    expect(extractDouyinArticleId('https://www.iesdouyin.com/share/article/7607365163280387362/')).toBe(
+      '7607365163280387362'
+    );
+    expect(extractDouyinArticleId('https://www.douyin.com/video/7707669953352076582')).toBeUndefined();
+  });
+
+  it('image note (aweme_type=2) yields only image variants with real extension, no fake mp4', () => {
+    const router = {
+      loaderData: {
+        'video_(id)/page': {
+          videoInfoRes: {
+            item_list: [
+              {
+                aweme_id: '7666660957367651630',
+                aweme_type: 2,
+                desc: 'AI 图标不是越立体越好',
+                author: { nickname: 'AI美术笔记' },
+                images: [
+                  {
+                    url_list: ['https://p26-sign.douyinpic.com/tos-cn-i-dy/aaa~tplv-dy-lqen-new:1086:1448:q80.webp?x=1'],
+                    width: 1086,
+                    height: 1448
+                  },
+                  { url_list: ['https://p5-sign.douyinpic.com/tos-cn-i-dy/bbb.jpeg?x=2'] }
+                ],
+                video: {
+                  duration: 0,
+                  width: 1086,
+                  height: 1448,
+                  play_addr: {
+                    uri: 'https://sf6-cdn-tos.douyinstatic.com/obj/tos-cn-ve-2774/o8ZVwqiMIgQ',
+                    url_list: [
+                      'https://aweme.snssdk.com/aweme/v1/playwm/?video_id=https://sf6-cdn-tos.douyinstatic.com/obj/tos-cn-ve-2774/o8ZVwqiMIgQ&ratio=720p&line=0'
+                    ]
+                  }
+                },
+                music: { play_url: { url_list: ['https://sf3-cdn.douyinstatic.com/audio.mp3'] } }
+              }
+            ]
+          }
+        }
+      }
+    };
+    const html = `<script>window._ROUTER_DATA = ${JSON.stringify(router)}</script>`;
+    const res = parseDouyinRouterHtml(html, 'https://v.douyin.com/0Hxt5eGs22s/');
+
+    expect(res.mediaKind).toBe('images');
+    expect(res.variants.filter((v) => v.ext === 'mp4')).toHaveLength(0);
+    expect(res.variants.map((v) => v.quality)).toEqual(['image1', 'image2', 'audio']);
+    expect(res.variants[0].ext).toBe('webp');
+    expect(res.variants[0].width).toBe(1086);
+    expect(res.variants[0].height).toBe(1448);
+    expect(res.variants[1].ext).toBe('jpg');
+    // 图文作品的全部图片与原声都归入以作品名命名的子文件夹
+    expect(res.variants.map((v) => v.subfolder)).toEqual(['AI 图标不是越立体越好', 'AI 图标不是越立体越好', 'AI 图标不是越立体越好']);
+    expect(res.durationSec).toBeUndefined();
+    expect(res.coverUrl).toContain('douyinpic.com');
+  });
+
+  it('imageExtFromUrl maps url suffix to real extension', () => {
+    expect(imageExtFromUrl('https://p1.douyinpic.com/a~tplv-x:1086:1448:q80.webp?x=1')).toBe('webp');
+    expect(imageExtFromUrl('https://p1.douyinpic.com/a.jpeg')).toBe('jpg');
+    expect(imageExtFromUrl('https://p1.douyinpic.com/a.png')).toBe('png');
+    expect(imageExtFromUrl('https://p1.douyinpic.com/a')).toBe('jpg');
+  });
+
+  it('image note without music.play_url falls back to video.play_addr as origin audio (m4a)', () => {
+    const router = {
+      loaderData: {
+        'video_(id)/page': {
+          videoInfoRes: {
+            item_list: [
+              {
+                aweme_id: '7666660957367651630',
+                aweme_type: 2,
+                desc: '图文原声示例',
+                images: [{ url_list: ['https://p1.douyinpic.com/a~tplv-x:q80.webp'] }],
+                video: {
+                  duration: 0,
+                  play_addr: { uri: 'https://sf6-cdn-tos.douyinstatic.com/obj/tos-cn-ve-2774/o8ZVwqiMIgQ' }
+                }
+              }
+            ]
+          }
+        }
+      }
+    };
+    const html = `<script>window._ROUTER_DATA = ${JSON.stringify(router)}</script>`;
+    const res = parseDouyinRouterHtml(html, 'https://v.douyin.com/0Hxt5eGs22s/');
+    expect(res.variants.map((v) => v.quality)).toEqual(['image1', 'audio']);
+    expect(res.variants[1].ext).toBe('m4a');
+    expect(res.variants[1].url).toBe('https://sf6-cdn-tos.douyinstatic.com/obj/tos-cn-ve-2774/o8ZVwqiMIgQ');
+    expect(res.variants[0].subfolder).toBe('图文原声示例');
+    expect(res.variants[1].subfolder).toBe('图文原声示例');
   });
 });

@@ -1,0 +1,14 @@
+{
+  "version": "2.0.0",
+  "buildId": "devbuild00000001",
+  "coreAsset": "VideoBox-2.0.0-win-x64-core.exe",
+  "sha256": "018495e6645f5ea865c13efc777f0a0cad8e7ee8166a064a0685ce9c5b58e9a8",
+  "size": 202025876,
+  "coreUrl": "https://github.com/xiaotaoya2022-cell/VideoBox/releases/download/v2.0.0/VideoBox-2.0.0-win-x64-core.exe",
+  "mirrors": [
+    "https://ghfast.top/",
+    "https://gh-proxy.com/",
+    "https://ghproxy.net/"
+  ],
+  "offlineAsset": "VideoBox-Setup-2.0.0-offline.exe"
+}

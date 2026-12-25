@@ -1,0 +1,8 @@
+{
+  "name": "videobox-setup",
+  "version": "2.0.0",
+  "description": "VideoBox 安装程序",
+  "main": "main.js",
+  "author": "VideoBox Contributors",
+  "license": "MIT"
+}

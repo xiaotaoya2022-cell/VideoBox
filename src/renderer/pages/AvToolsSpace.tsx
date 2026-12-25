@@ -322,12 +322,12 @@ export default function AvToolsSpace() {
 
       {/* ================= TAB 1: 三栏批处理工作台 ================= */}
       {tab === 'workbench' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(12, minmax(0, 1fr))', gap: 14, alignItems: 'stretch' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(12, minmax(0, 1fr))', gap: 12, alignItems: 'stretch', flex: '1 1 0', minHeight: 0 }}>
           {/* Col 1: 素材池 */}
-          <div className="sg-glass" style={{ gridColumn: 'span 3', padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div className="sg-glass sg-list-card" style={{ gridColumn: 'span 3', padding: 16, gap: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
               <span style={{ fontWeight: 650, fontSize: 13.5 }}>
-                素材 {pool.length} · 勾选 {pool.filter((x) => x.checked).length}
+                {t('素材池', 'Media Pool')} <span className="vb-num" style={{ color: 'var(--sg-text-3)' }}>{pool.length}</span>
               </span>
               <Space size={4}>
                 <Button
@@ -348,6 +348,7 @@ export default function AvToolsSpace() {
 
             <Space.Compact size="small" style={{ width: '100%' }}>
               <Input
+                allowClear
                 placeholder="粘贴本地路径回车添加"
                 value={manualPath}
                 onChange={(e) => setManualPath(e.target.value)}
@@ -370,12 +371,12 @@ export default function AvToolsSpace() {
               </Button>
             </Space.Compact>
 
-            <div style={{ flex: 1, maxHeight: 420, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div className="sg-list-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {pool.length === 0 ? (
                 <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="点击「添加」导入多文件批处理" />
               ) : (
                 pool.map((m) => (
-                  <div key={m.path} className="sg-glass-subtle" style={{ padding: '8px 10px', fontSize: 12 }}>
+                  <div key={m.path} className="sg-well" data-vb-list-row="true" style={{ padding: '8px 10px', borderRadius: 9, fontSize: 12 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       <Checkbox
                         checked={m.checked}
@@ -403,9 +404,9 @@ export default function AvToolsSpace() {
           </div>
 
           {/* Col 2: 能力矩阵 & 多步 Pipeline */}
-          <div className="sg-glass" style={{ gridColumn: 'span 5', padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="sg-glass sg-list-card" style={{ gridColumn: 'span 5', padding: 16, gap: 12 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-              <span style={{ fontWeight: 650, fontSize: 13.5 }}>能力矩阵（{OP_CATALOG.length} 项本地引擎）</span>
+              <span style={{ fontWeight: 650, fontSize: 13.5 }}>{t('能力矩阵', 'Capability Matrix')} <span className="vb-num" style={{ color: 'var(--sg-text-3)' }}>{OP_CATALOG.length}</span></span>
               <Space size={4}>
                 {['全部', '常用', '视频', '音频'].map((g) => (
                   <span key={g} className={opGroup === g ? 'sg-badge-accent' : 'sg-chip'} onClick={() => setOpGroup(g)}>
@@ -415,19 +416,19 @@ export default function AvToolsSpace() {
               </Space>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8, maxHeight: 320, overflowY: 'auto' }}>
+            <div className="sg-list-scroll" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8, alignContent: 'start' }}>
               {visibleOps.map((item) => {
                 const active = selectedOp === item.op;
                 return (
                   <div
                     key={item.op}
                     onClick={() => setSelectedOp(item.op)}
-                    className="sg-glass-subtle"
+                    className="sg-well sg-card-hover"
                     style={{
                       padding: '10px 12px',
-                      cursor: 'pointer',
-                      borderColor: active ? 'var(--sg-accent)' : undefined,
-                      background: active ? 'var(--sg-accent-soft)' : undefined
+                      borderRadius: 10,
+                      borderColor: active ? 'var(--sg-accent-border)' : undefined,
+                      background: active ? 'var(--sg-blue-soft)' : undefined
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -441,7 +442,7 @@ export default function AvToolsSpace() {
             </div>
 
             {/* Multi-Step Pipeline Builder */}
-            <div className="sg-well" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div className="sg-well" style={{ padding: 12, borderRadius: 10, display: 'flex', flexDirection: 'column', gap: 8, background: 'var(--sg-surface)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
                 <span style={{ fontWeight: 600 }}>多步串联 Pipeline（选填，留空则执行当前单步）</span>
                 <Space size={6}>
@@ -470,7 +471,7 @@ export default function AvToolsSpace() {
                     <span key={idx} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                       <Tag
                         closable
-                        color="cyan"
+                        style={{ margin: 0, background: 'var(--sg-blue-soft)', color: 'var(--sg-accent)', borderColor: 'var(--sg-accent-border)' }}
                         onClose={() => setPipeline((prev) => prev.filter((_, i) => i !== idx))}
                       >
                         {idx + 1}. {st.label}
@@ -484,24 +485,24 @@ export default function AvToolsSpace() {
           </div>
 
           {/* Col 3: 参数预设与执行结果 */}
-          <div className="sg-glass" style={{ gridColumn: 'span 4', padding: 14, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 12 }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontWeight: 650, fontSize: 13.5 }}>参数与执行</span>
+          <div className="sg-glass sg-list-card" style={{ gridColumn: 'span 4', padding: 16, justifyContent: 'space-between', gap: 12 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12, flex: 1, minHeight: 0 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontWeight: 650, fontSize: 13.5 }}>{t('参数与执行', 'Params & Run')}</span>
                 <div className="sg-subtabs">
                   <button className={`sg-subtab ${rightTab === 'params' ? 'active' : ''}`} onClick={() => setRightTab('params')} style={{ padding: '3px 10px', fontSize: 12 }}>
-                    参数
+                    {t('参数', 'Params')}
                   </button>
                   <button className={`sg-subtab ${rightTab === 'results' ? 'active' : ''}`} onClick={() => setRightTab('results')} style={{ padding: '3px 10px', fontSize: 12 }}>
-                    结果 ({mediaJobs.length})
+                    {t('结果', 'Results')} ({mediaJobs.length})
                   </button>
                 </div>
               </div>
 
               {rightTab === 'params' ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 12.5 }}>
+                <div className="sg-list-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 12.5 }}>
                   {/* Preset selector */}
-                  <div className="sg-glass-subtle" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div className="sg-well" style={{ padding: 10, borderRadius: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <Select
                       size="small"
                       placeholder="套用已保存方案（自定义）"
@@ -518,7 +519,7 @@ export default function AvToolsSpace() {
                       options={presets.map((p) => ({ value: p.name, label: `${p.name} (${p.op})` }))}
                     />
                     <Space.Compact size="small" style={{ width: '100%' }}>
-                      <Input placeholder="新方案名" value={presetName} onChange={(e) => setPresetName(e.target.value)} />
+                      <Input allowClear placeholder="新方案名" value={presetName} onChange={(e) => setPresetName(e.target.value)} />
                       <Button icon={<SaveOutlined />} onClick={savePreset}>存为方案</Button>
                     </Space.Compact>
                   </div>
@@ -625,12 +626,12 @@ export default function AvToolsSpace() {
                   )}
                 </div>
               ) : (
-                <div style={{ maxHeight: 330, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div className="sg-list-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {mediaJobs.length === 0 ? (
                     <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无处理结果" />
                   ) : (
                     mediaJobs.slice(0, 15).map((j) => (
-                      <div key={j.id} className="sg-glass-subtle" style={{ padding: 10, fontSize: 12 }}>
+                      <div key={j.id} className="sg-well" data-vb-list-row="true" style={{ padding: 10, fontSize: 12 }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                           <span style={{ fontWeight: 600 }}>{j.label}</span>
                           <StatusTag status={j.status} />
@@ -678,13 +679,13 @@ export default function AvToolsSpace() {
 
       {/* ================= TAB 2: 音视频合并 ================= */}
       {tab === 'mux' && (
-        <div className="sg-glass" style={{ maxWidth: 760, margin: '0 auto', padding: 24, display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="sg-glass" style={{ maxWidth: 'min(1080px, 100%)', margin: '0 auto', padding: 24, display: 'flex', flexDirection: 'column', gap: 16, flex: '1 1 0', minHeight: 0, overflowY: 'auto' }}>
           <div>
             <span className="sg-badge-accent">AUDIO + VIDEO</span>
             <h2 style={{ margin: '8px 0 4px', fontSize: 20 }}>音视频合并</h2>
             <div style={{ fontSize: 13, color: 'var(--sg-text-2)' }}>选择视频轨道和音频轨道后，无损直出封装为单个 MP4 文件。</div>
           </div>
-          <div className="sg-glass-subtle" style={{ padding: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+          <div className="sg-well" style={{ padding: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
             <div>
               <div style={{ fontSize: 12, color: 'var(--sg-text-3)' }}>视频轨道</div>
               <div className="vb-mono" style={{ fontSize: 13, marginTop: 4 }}>{muxVideo || '未选择任何视频文件'}</div>
@@ -699,7 +700,7 @@ export default function AvToolsSpace() {
               选择视频
             </Button>
           </div>
-          <div className="sg-glass-subtle" style={{ padding: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+          <div className="sg-well" style={{ padding: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
             <div>
               <div style={{ fontSize: 12, color: 'var(--sg-text-3)' }}>音频轨道</div>
               <div className="vb-mono" style={{ fontSize: 13, marginTop: 4 }}>{muxAudio || '未选择任何音频文件'}</div>
@@ -732,13 +733,13 @@ export default function AvToolsSpace() {
 
       {/* ================= TAB 3: 音频图片合并 ================= */}
       {tab === 'audioImage' && (
-        <div className="sg-glass" style={{ maxWidth: 760, margin: '0 auto', padding: 24, display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="sg-glass" style={{ maxWidth: 'min(1080px, 100%)', margin: '0 auto', padding: 24, display: 'flex', flexDirection: 'column', gap: 16, flex: '1 1 0', minHeight: 0, overflowY: 'auto' }}>
           <div>
             <span className="sg-badge-accent">AUDIO + IMAGE</span>
             <h2 style={{ margin: '8px 0 4px', fontSize: 20 }}>音频图片合并</h2>
             <div style={{ fontSize: 13, color: 'var(--sg-text-2)' }}>选择单张或多张图片与背景音频，配置切换时长与横/竖屏分辨率，一键合成 MP4 视频。</div>
           </div>
-          <div className="sg-glass-subtle" style={{ padding: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+          <div className="sg-well" style={{ padding: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
             <div>
               <div style={{ fontSize: 12, color: 'var(--sg-text-3)' }}>图片轨道（已选 {imgMuxImages.length} 张）</div>
               <div className="vb-mono" style={{ fontSize: 12, marginTop: 4 }}>
@@ -756,7 +757,7 @@ export default function AvToolsSpace() {
               选择图片
             </Button>
           </div>
-          <div className="sg-glass-subtle" style={{ padding: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+          <div className="sg-well" style={{ padding: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
             <div>
               <div style={{ fontSize: 12, color: 'var(--sg-text-3)' }}>音频轨道</div>
               <div className="vb-mono" style={{ fontSize: 12.5, marginTop: 4 }}>{imgMuxAudio || '未选择任何音频文件'}</div>
@@ -771,7 +772,7 @@ export default function AvToolsSpace() {
               选择音频
             </Button>
           </div>
-          <div className="sg-glass-subtle" style={{ padding: 16, display: 'flex', flexWrap: 'wrap', gap: 24, alignItems: 'center' }}>
+          <div className="sg-well" style={{ padding: 16, display: 'flex', flexWrap: 'wrap', gap: 24, alignItems: 'center' }}>
             <span>
               每张图片时长：<InputNumber min={1} max={120} value={secPerImage} onChange={(v) => setSecPerImage(v ?? 3)} style={{ width: 76 }} /> 秒
             </span>
@@ -813,7 +814,7 @@ export default function AvToolsSpace() {
 
       {/* ================= TAB 4 & 5: AI 视频去文字 / AI 视频擦除 ================= */}
       {(tab === 'detext' || tab === 'erase') && (
-        <div className="sg-glass" style={{ maxWidth: 920, margin: '0 auto', padding: 22, display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="sg-glass" style={{ maxWidth: 'min(1240px, 100%)', margin: '0 auto', padding: 22, display: 'flex', flexDirection: 'column', gap: 16, flex: '1 1 0', minHeight: 0, overflowY: 'auto' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
             <div>
               <span className="sg-badge-ai">{tab === 'detext' ? 'AI 视频去文字' : 'AI 视频擦除'}</span>
@@ -846,7 +847,7 @@ export default function AvToolsSpace() {
 
           {eraseSubTab === 'run' ? (
             <>
-              <div className="sg-glass-subtle" style={{ padding: 20, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+              <div className="sg-well" style={{ padding: 20, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
                 <Button type="primary" icon={<UploadOutlined />} onClick={() => void pickVideoForErase()}>
                   选择 / 上传视频文件（MP4 / MOV / AVI）
                 </Button>
@@ -931,10 +932,10 @@ export default function AvToolsSpace() {
                 </Button>
               </div>
               {eraseHistory.length === 0 ? (
-                <Empty description="暂无视频擦除任务记录" />
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无视频擦除任务记录" />
               ) : (
                 eraseHistory.map((row) => (
-                  <div key={row.id} className="sg-glass-subtle" style={{ padding: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                  <div key={row.id} className="sg-well" data-vb-list-row="true" style={{ padding: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
                     <div>
                       <div style={{ fontWeight: 600 }}>{row.title}</div>
                       <div className="vb-mono" style={{ fontSize: 11.5, color: 'var(--sg-text-3)' }}>

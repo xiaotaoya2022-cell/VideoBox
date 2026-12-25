@@ -1,0 +1,22 @@
+appId: com.videobox.setup
+productName: VideoBox Setup
+copyright: Copyright © 2026 VideoBox Contributors
+publish: null
+electronVersion: 33.4.11
+directories:
+  app: installer
+  output: release-installer-build
+  buildResources: build
+files:
+  - main.js
+  - payload.js
+  - preload.js
+  - package.json
+  - ui/**/*
+asar: true
+electronLanguages:
+  - zh-CN
+  - en-US
+win:
+  icon: build/icon.ico
+npmRebuild: false

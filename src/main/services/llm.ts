@@ -145,6 +145,187 @@ async function chatComplete(messages: ChatMessage[], opts: ChatOptions = {}): Pr
   return chatCompleteWithConfig(cfg, messages, opts);
 }
 
+export interface StreamChatOptions extends ChatOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+function extractStreamDelta(payload: unknown, isClaude: boolean): string {
+  if (!payload || typeof payload !== 'object') return '';
+  const j = payload as Record<string, any>;
+  if (isClaude) {
+    const delta = j.delta;
+    if (delta && typeof delta.text === 'string') return delta.text;
+    const content = j.content_block?.text;
+    return typeof content === 'string' ? content : '';
+  }
+  const choice = j.choices?.[0];
+  const d = choice?.delta?.content;
+  if (typeof d === 'string') return d;
+  if (Array.isArray(d)) {
+    return d
+      .map((item: any) => (typeof item === 'string' ? item : typeof item?.text === 'string' ? item.text : ''))
+      .join('');
+  }
+  const fallback = choice?.message?.content;
+  return typeof fallback === 'string' ? fallback : '';
+}
+
+/** 流式对话（SSE）：支持 OpenAI 兼容 /chat/completions 与 Anthropic Claude /messages */
+async function chatCompleteWithConfigStream(
+  cfg: ResolvedLlmConfig,
+  messages: ChatMessage[],
+  opts: StreamChatOptions,
+  onDelta: (delta: string) => void
+): Promise<string> {
+  const ctrl = new AbortController();
+  let userAborted = false;
+  const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 180000);
+  const onExternalAbort = (): void => {
+    userAborted = true;
+    ctrl.abort();
+  };
+  if (opts.signal) {
+    if (opts.signal.aborted) {
+      userAborted = true;
+      ctrl.abort();
+    } else {
+      opts.signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  const isClaude = cfg.provider === 'claude' && cfg.baseUrl.includes('anthropic.com');
+  try {
+    const url = isClaude
+      ? cfg.baseUrl.replace(/\/+$/, '') + '/messages'
+      : cfg.baseUrl.replace(/\/+$/, '') + '/chat/completions';
+    const sys = messages
+      .filter((m) => m.role === 'system')
+      .map((m) => m.content)
+      .join('\n');
+    const rest = messages.filter((m) => m.role !== 'system');
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream'
+    };
+    if (isClaude) {
+      headers['x-api-key'] = cfg.apiKey;
+      headers['anthropic-version'] = '2023-06-01';
+    } else {
+      headers.Authorization = 'Bearer ' + cfg.apiKey;
+    }
+    const body = isClaude
+      ? {
+          model: cfg.model,
+          system: sys || undefined,
+          max_tokens: opts.maxTokens ?? 2048,
+          temperature: opts.temperature ?? 0.3,
+          messages: rest,
+          stream: true
+        }
+      : {
+          model: cfg.model,
+          messages,
+          temperature: opts.temperature ?? 0.3,
+          max_tokens: opts.maxTokens ?? 2048,
+          stream: true
+        };
+    const res = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: ctrl.signal
+    });
+    if (!res.ok) {
+      const t = await res.text();
+      throw new LlmError('llm_bad_status', `${isClaude ? 'Claude' : 'LLM 接口'} HTTP ${res.status}: ${t.slice(0, 300)}`);
+    }
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('text/event-stream') || !res.body) {
+      // 少数兼容服务忽略 stream 参数，直接返回完整 JSON
+      const j = (await res.json()) as any;
+      const text = isClaude
+        ? (j.content as Array<{ text?: string }> | undefined)?.map((c) => c.text ?? '').join('') ?? ''
+        : (j.choices?.[0]?.message?.content as string | undefined) ?? '';
+      if (!text) throw new LlmError('llm_empty', 'LLM 返回为空');
+      onDelta(text);
+      return text;
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let full = '';
+    const handleLine = (rawLine: string): void => {
+      const line = rawLine.replace(/\r$/, '').trim();
+      if (!line.startsWith('data:')) return;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === '[DONE]') return;
+      try {
+        const parsed = JSON.parse(payload);
+        const delta = extractStreamDelta(parsed, isClaude);
+        if (delta) {
+          full += delta;
+          onDelta(delta);
+        }
+      } catch {
+        // 忽略无法解析的心跳或注释行
+      }
+    };
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let nl = buffer.indexOf('\n');
+      while (nl >= 0) {
+        handleLine(buffer.slice(0, nl));
+        buffer = buffer.slice(nl + 1);
+        nl = buffer.indexOf('\n');
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) handleLine(buffer);
+    if (!full.trim()) throw new LlmError('llm_empty', 'LLM 返回为空');
+    return full;
+  } catch (e) {
+    if (userAborted) throw new LlmError('llm_aborted', '已停止生成');
+    if (ctrl.signal.aborted) throw new LlmError('llm_timeout', 'AI 响应超时');
+    if (e instanceof LlmError) throw e;
+    throw new LlmError('llm_network', e instanceof Error ? e.message : String(e));
+  } finally {
+    clearTimeout(timer);
+    if (opts.signal) opts.signal.removeEventListener('abort', onExternalAbort);
+  }
+}
+
+export async function streamChat(
+  messages: ChatMessage[],
+  onDelta: (delta: string) => void,
+  opts: StreamChatOptions = {}
+): Promise<string> {
+  const cfg = resolveActiveLlmConfig();
+  if (!cfg) {
+    throw new LlmError('llm_not_configured', '请先在设置 → 服务商配置中启用并填写至少一个 AI 大模型');
+  }
+  return chatCompleteWithConfigStream(cfg, messages, opts, onDelta);
+}
+
+export async function streamSummarizeTranscript(
+  text: string,
+  customSystemPrompt: string | undefined,
+  onDelta: (delta: string) => void,
+  opts: StreamChatOptions = {}
+): Promise<string> {
+  const clipped = text.slice(0, 28000);
+  return streamChat(
+    [
+      { role: 'system', content: customSystemPrompt?.trim() || DEFAULT_SUMMARIZE_PROMPT },
+      { role: 'user', content: clipped }
+    ],
+    onDelta,
+    opts
+  );
+}
+
 const DEFAULT_SUMMARIZE_PROMPT = `你是一名专业的视频内容分析师。基于给出的视频字幕/转写文本，输出一份中文 Markdown 总结，包含：
 ## 内容概要（3-5 句）
 ## 关键要点（列表，最多 8 条）

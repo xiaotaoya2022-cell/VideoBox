@@ -33,28 +33,40 @@ import {
   EyeOutlined,
   FolderOpenOutlined,
   GlobalOutlined,
+  ImportOutlined,
   PlusOutlined,
   ReloadOutlined,
   SafetyCertificateOutlined,
   SaveOutlined,
   SyncOutlined,
-  ThunderboltOutlined
+  ThunderboltOutlined,
+  BugOutlined,
+  FileTextOutlined,
+  ClearOutlined,
+  CloudDownloadOutlined
 } from '@ant-design/icons';
 import {
   DEFAULT_NAMING_TEMPLATE,
+  DEFAULT_SHORTCUTS,
+  QUALITY_PREF_OPTIONS,
+  SHORTCUT_DEFS,
   type AppSettings,
   type DockNavItemConfig,
   type NetworkTestResult,
   type PromptTemplateRow,
   type ProviderCredential,
   type ProvidersConfig,
-  type ProxyMode
+  type ProxyMode,
+  type ShortcutConfig,
+  type ChangelogEntry,
+  type PrivacyReport
 } from '../../shared/types';
 import { DEFAULT_DOCK_CONFIG, useAppStore } from '../theme';
 import { SPACE_META } from '../components/SpatialChrome';
+import ShortcutRecorder from '../components/ShortcutRecorder';
 import logoUrl from '../assets/logo.png';
 
-type SetTab = 'download' | 'network' | 'providers' | 'prompts' | 'cookies' | 'menu' | 'about';
+type SetTab = 'download' | 'network' | 'providers' | 'prompts' | 'cookies' | 'shortcuts' | 'menu' | 'privacy' | 'about';
 
 const NAMING_CHIPS: Array<{ token: string; label: string }> = [
   { token: '{platform}', label: '平台' },
@@ -84,8 +96,28 @@ const PROVIDER_LIST: Array<{
   { key: 'ollama', group: 'ai', name: '本地 Ollama', desc: '100% 离线本地大模型（无需 API Key）', defaultBase: 'http://127.0.0.1:11434/v1', defaultModel: 'qwen2.5:7b' }
 ];
 
+// 网络测试看板的 6 个探测站点（与主进程 TEST_SITES 对应，测试进行中用于展示逐项探测态）
+const NET_PROBE_SITES: Array<{ key: string; name: string; group: 'international' | 'domestic' }> = [
+  { key: 'youtube', name: 'YouTube', group: 'international' },
+  { key: 'twitter', name: 'X / Twitter', group: 'international' },
+  { key: 'instagram', name: 'Instagram', group: 'international' },
+  { key: 'douyin', name: '抖音', group: 'domestic' },
+  { key: 'xhs', name: '小红书', group: 'domestic' },
+  { key: 'bilibili', name: '哔哩哔哩', group: 'domestic' }
+];
+
+type NetIpInfo = NonNullable<NetworkTestResult['ipInfo']>;
+type NetSiteResult = NetworkTestResult['sites'][number];
+
+interface NetProbePhase {
+  startedAt: number;
+  elapsedMs: number;
+  ipInfo: NetIpInfo | null;
+  sites: Record<string, NetSiteResult>;
+}
+
 export default function SettingsSpace() {
-  const { message } = AntApp.useApp();
+  const { message, modal } = AntApp.useApp();
   const { t, subTab, mode, setMode, lang, setLang, settings, refreshSettings, diag, refreshDiag } = useAppStore();
 
   const [tab, setTab] = useState<SetTab>((subTab as SetTab) || 'download');
@@ -98,6 +130,7 @@ export default function SettingsSpace() {
   // Network test
   const [netResult, setNetResult] = useState<NetworkTestResult | null>(null);
   const [netTesting, setNetTesting] = useState(false);
+  const [netPhase, setNetPhase] = useState<NetProbePhase | null>(null);
   const [maskIp, setMaskIp] = useState(true);
 
   // Provider selection
@@ -109,15 +142,46 @@ export default function SettingsSpace() {
   const [prompts, setPrompts] = useState<PromptTemplateRow[]>([]);
   const [promptScope, setPromptScope] = useState<'system' | 'custom'>('system');
   const [promptModal, setPromptModal] = useState<Partial<PromptTemplateRow> | null>(null);
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateResult, setUpdateResult] = useState<{
+    latestVersion?: string;
+    hasUpdate?: boolean;
+    prerelease?: boolean;
+    releaseUrl?: string;
+    publishedAt?: string;
+    notes?: string;
+    channel?: 'stable' | 'beta';
+    assets?: Array<{ name: string; url: string; size: number; kind: string }>;
+  } | null>(null);
+  const [privacy, setPrivacy] = useState<PrivacyReport | null>(null);
+  const [privacyBusy, setPrivacyBusy] = useState('');
+  const [changelog, setChangelog] = useState<ChangelogEntry[]>([]);
+  const [bundleBusy, setBundleBusy] = useState(false);
 
   // Bridge info
   const [bridgeInfo, setBridgeInfo] = useState<{ token: string; port: number; url: string } | null>(null);
 
   useEffect(() => {
-    if (subTab && ['download', 'network', 'providers', 'prompts', 'cookies', 'menu', 'about'].includes(subTab)) {
+    if (subTab && ['download', 'network', 'providers', 'prompts', 'cookies', 'shortcuts', 'menu', 'privacy', 'about'].includes(subTab)) {
       setTab(subTab as SetTab);
     }
   }, [subTab]);
+
+  useEffect(() => {
+    if (tab !== 'privacy') return;
+    void window.videobox.privacyReport().then(setPrivacy).catch(() => undefined);
+  }, [tab]);
+
+  // 切换设置分页时把内容滚动区复位到顶部（各分页共用同一个滚动容器）
+  useEffect(() => {
+    const panel = document.querySelector<HTMLElement>('.sg-panel--scroll');
+    if (panel) panel.scrollTop = 0;
+  }, [tab]);
+
+  useEffect(() => {
+    if (tab !== 'about') return;
+    void window.videobox.appChangelog().then(setChangelog).catch(() => undefined);
+  }, [tab]);
 
   useEffect(() => {
     if (settings) setDraft(structuredClone(settings));
@@ -164,14 +228,35 @@ export default function SettingsSpace() {
   };
 
   const runNetProbe = async () => {
+    if (netTesting) return;
     setNetTesting(true);
+    const startedAt = Date.now();
+    setNetPhase({ startedAt, elapsedMs: 0, ipInfo: null, sites: {} });
+    // 订阅主进程逐项进度：出口 IP / 每个站点一有结果就实时填充，而不是空等后一次性弹出
+    const off = window.videobox.onNetworkProbeProgress?.((p) => {
+      setNetPhase((prev) => {
+        const base = prev ?? { startedAt, elapsedMs: 0, ipInfo: null, sites: {} };
+        if (p.kind === 'ip') return { ...base, ipInfo: p.ipInfo };
+        if (p.kind === 'site') {
+          return { ...base, sites: { ...base.sites, [p.site.key]: p.site } };
+        }
+        return base;
+      });
+    });
+    const timer = setInterval(() => {
+      setNetPhase((prev) => (prev ? { ...prev, elapsedMs: Date.now() - startedAt } : prev));
+    }, 100);
     try {
       const r = await window.videobox.networkTest();
       setNetResult(r);
     } catch (e) {
       message.error(e instanceof Error ? e.message : '测速失败');
     } finally {
+      clearInterval(timer);
+      off?.();
       setNetTesting(false);
+      // 结果面板接管展示，稍作停留让最后一格的填充动画收尾
+      window.setTimeout(() => setNetPhase(null), 260);
     }
   };
 
@@ -214,13 +299,22 @@ export default function SettingsSpace() {
   const previewStem = previewDot > 0 ? previewFile.slice(0, previewDot) : previewFile;
   const previewExt = previewDot > 0 ? previewFile.slice(previewDot) : '';
 
+  // 快捷键草稿：缺省值回退默认配置，清空值为 ''（未绑定）
+  const effShortcuts: ShortcutConfig = { ...DEFAULT_SHORTCUTS };
+  if (draft?.shortcuts) {
+    for (const def of SHORTCUT_DEFS) {
+      const v = draft.shortcuts[def.id];
+      if (typeof v === 'string') effShortcuts[def.id] = v;
+    }
+  }
+
   return (
     <div className="sg-container">
       <div className="sg-space-head">
         <div>
           <h1 className="sg-title">{t('设置中心', 'Settings')}</h1>
           <p className="sg-subtitle">
-            {t('下载命名、网络代理测速、多服务商加密配置、提示词模板、Cookie 与 Dock 定制', 'Download, proxy speed test, encrypted BYOK providers, prompts & Dock customization')}
+            {t('下载命名、网络代理测速、多服务商加密配置、提示词模板、Cookie、系统托盘与 Dock 定制', 'Download, proxy speed test, encrypted BYOK providers, prompts, tray & Dock customization')}
           </p>
         </div>
 
@@ -232,7 +326,9 @@ export default function SettingsSpace() {
               ['providers', '服务商配置'],
               ['prompts', '总结提示词'],
               ['cookies', 'Cookie / 扩展'],
+              ['shortcuts', '快捷键'],
               ['menu', '菜单与外观'],
+              ['privacy', '隐私与安全'],
               ['about', '关于与诊断']
             ] as Array<[SetTab, string]>
           ).map(([id, label]) => (
@@ -248,9 +344,10 @@ export default function SettingsSpace() {
         </div>
       </div>
 
+      <div className="sg-panel sg-panel--scroll">
       {/* ================= TAB 1: 下载与命名 ================= */}
       {tab === 'download' && (
-        <div style={{ maxWidth: 880, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div style={{ maxWidth: 'min(1120px, 100%)', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div className="sg-glass" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
@@ -271,7 +368,7 @@ export default function SettingsSpace() {
                 </Button>
               </Space>
             </div>
-            <Input value={draft.downloadDir} onChange={(e) => setDraft({ ...draft, downloadDir: e.target.value })} />
+            <Input allowClear value={draft.downloadDir} onChange={(e) => setDraft({ ...draft, downloadDir: e.target.value })} />
             <Space wrap size={24} style={{ marginTop: 4 }}>
               <span style={{ fontSize: 13 }}>
                 最大同时下载数：<InputNumber min={1} max={10} value={draft.maxDownloadQueue} onChange={(v) => setDraft({ ...draft, maxDownloadQueue: v ?? 3 })} style={{ width: 70 }} />
@@ -279,7 +376,21 @@ export default function SettingsSpace() {
               <span style={{ fontSize: 13 }}>
                 分片并发数：<InputNumber min={1} max={16} value={draft.chunkConcurrency} onChange={(v) => setDraft({ ...draft, chunkConcurrency: v ?? 4 })} style={{ width: 70 }} />
               </span>
+              <span style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                默认下载清晰度：
+                <Select
+                  size="small"
+                  data-testid="default-quality-select"
+                  value={draft.defaultQuality ?? 'best'}
+                  onChange={(v) => setDraft({ ...draft, defaultQuality: v })}
+                  style={{ width: 210 }}
+                  options={QUALITY_PREF_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+                />
+              </span>
             </Space>
+            <div style={{ fontSize: 12, color: 'var(--sg-text-3)' }}>
+              单条解析会按此偏好预选对应清晰度档位（找不到该档位时回退最高画质）；批量下载默认沿用此偏好，也可在批量页面临时切换。
+            </div>
           </div>
 
           <div className="sg-glass" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -292,6 +403,7 @@ export default function SettingsSpace() {
             </div>
 
             <Input
+              allowClear
               data-testid="naming-template-input"
               value={draft.namingTemplate}
               onChange={(e) => setDraft({ ...draft, namingTemplate: e.target.value })}
@@ -303,7 +415,7 @@ export default function SettingsSpace() {
                 {NAMING_CHIPS.map((c) => (
                   <div
                     key={c.token}
-                    className="sg-glass-subtle"
+                    className="sg-well"
                     onClick={() => setDraft({ ...draft, namingTemplate: `${draft.namingTemplate}${c.token}` })}
                     style={{ padding: '6px 11px', cursor: 'pointer', textAlign: 'center' }}
                   >
@@ -380,7 +492,7 @@ export default function SettingsSpace() {
                   <div
                     key={m}
                     onClick={() => setDraft({ ...draft, proxyMode: m })}
-                    className="sg-glass-subtle"
+                    className="sg-well"
                     style={{
                       padding: 14,
                       cursor: 'pointer',
@@ -402,6 +514,7 @@ export default function SettingsSpace() {
                     代理地址（如 {draft.proxyMode === 'socks5' ? 'socks5://127.0.0.1:7890' : 'http://127.0.0.1:7890'}）
                   </div>
                   <Input
+                    allowClear
                     value={draft.proxyUrl}
                     onChange={(e) => setDraft({ ...draft, proxyUrl: e.target.value })}
                     placeholder="http://127.0.0.1:7890"
@@ -426,11 +539,113 @@ export default function SettingsSpace() {
                 <div style={{ fontWeight: 650, fontSize: 15 }}>网络测试看板</div>
                 <div style={{ fontSize: 12, color: 'var(--sg-text-2)' }}>实时检测出口 IP 与海外/国内 6 大站点延迟</div>
               </div>
-              <button className="sg-primary-btn" disabled={netTesting} onClick={() => void runNetProbe()}>
-                <ThunderboltOutlined /> {netTesting ? '测速中…' : '开始 / 重新测试'}
+              <button
+                className={`sg-primary-btn sg-netprobe-btn ${netTesting ? 'is-probing' : ''}`}
+                data-testid="net-probe-btn"
+                disabled={netTesting}
+                onClick={() => void runNetProbe()}
+              >
+                {netTesting ? (
+                  <>
+                    <span className="sg-probe-spinner" aria-hidden="true" />
+                    <span>
+                      测速中 <span className="vb-num">{((netPhase?.elapsedMs ?? 0) / 1000).toFixed(1)}s</span>
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <ThunderboltOutlined /> 开始 / 重新测试
+                  </>
+                )}
               </button>
             </div>
 
+            {netTesting && netPhase ? (
+              <div className="sg-netprobe-live" data-testid="net-probe-live">
+                {/* 探测中的动态示意：雷达点 + 扫描进度条 + 实时计数与计时 */}
+                <div className="sg-netprobe-status">
+                  <span className="sg-probe-radar" aria-hidden="true" />
+                  <span className="sg-netprobe-label">正在探测出口 IP 与 6 个站点…</span>
+                  <span className="vb-mono sg-netprobe-count">
+                    {Object.keys(netPhase.sites).length}/6 站点 · {(netPhase.elapsedMs / 1000).toFixed(1)}s
+                  </span>
+                </div>
+                <div className="sg-probe-bar" aria-hidden="true">
+                  <i />
+                </div>
+
+                {netPhase.ipInfo ? (
+                  <div className="sg-well sg-probe-pop" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12.5 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <Space>
+                        <Tag color="cyan" className="vb-mono">{netPhase.ipInfo.country || '--'}</Tag>
+                        <span style={{ fontWeight: 650 }}>
+                          {netPhase.ipInfo.city} {netPhase.ipInfo.region}
+                        </span>
+                      </Space>
+                      <span className="sg-badge-accent">出口 IP 已解析</span>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                      <div>
+                        <span style={{ color: 'var(--sg-text-3)' }}>IP：</span>
+                        <span className="vb-mono">
+                          {maskIp ? netPhase.ipInfo.ip.split('.').map((p, i) => (i === 1 || i === 2 ? '****' : p)).join('.') : netPhase.ipInfo.ip}
+                        </span>
+                      </div>
+                      <div><span style={{ color: 'var(--sg-text-3)' }}>服务商：</span><span>{netPhase.ipInfo.isp || '-'}</span></div>
+                      <div><span style={{ color: 'var(--sg-text-3)' }}>自治域：</span><span className="vb-mono">{netPhase.ipInfo.asn || '-'}</span></div>
+                      <div><span style={{ color: 'var(--sg-text-3)' }}>时区：</span><span className="vb-mono">{netPhase.ipInfo.timezone || '-'}</span></div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="sg-well sg-probe-skeleton" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--sg-text-2)' }}>
+                      <span className="sg-probe-dots" aria-hidden="true"><i /><i /><i /></span>
+                      正在解析出口 IP（正在通过当前代理线路查询）…
+                    </div>
+                    <div className="sg-sk-line" style={{ width: '46%' }} />
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                      <div className="sg-sk-line" /><div className="sg-sk-line" /><div className="sg-sk-line" /><div className="sg-sk-line" />
+                    </div>
+                  </div>
+                )}
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  {NET_PROBE_SITES.map((site) => {
+                    const r = netPhase.sites[site.key];
+                    if (!r) {
+                      return (
+                        <div key={site.key} className="sg-well sg-probe-tile is-pending">
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <span style={{ fontWeight: 600, fontSize: 13 }}>{site.name}</span>
+                            <span className="sg-probe-dots" aria-hidden="true"><i /><i /><i /></span>
+                          </div>
+                          <div className="sg-sk-line" style={{ marginTop: 9, width: '58%' }} />
+                        </div>
+                      );
+                    }
+                    return (
+                      <div
+                        key={site.key}
+                        className="sg-well sg-probe-pop sg-probe-tile"
+                        style={{ borderColor: r.ok ? 'rgba(52,211,153,0.35)' : 'rgba(251,113,133,0.38)' }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span style={{ fontWeight: 600, fontSize: 13 }}>{r.name}</span>
+                          <span style={{ fontSize: 11.5, color: r.ok ? 'var(--sg-ok)' : 'var(--sg-err)', fontWeight: 600 }}>
+                            {r.ok ? '可连接' : '不可达'}
+                          </span>
+                        </div>
+                        <div className="vb-mono" style={{ fontSize: 11.5, color: 'var(--sg-text-3)', marginTop: 4 }}>
+                          HTTP {r.status || '-'} · 延迟 {r.latencyMs}ms
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <>
             {netResult?.ipInfo ? (
               <div className="sg-well" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10, fontSize: 12.5 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -469,7 +684,7 @@ export default function SettingsSpace() {
                   {netResult.sites.map((site) => (
                     <div
                       key={site.key}
-                      className="sg-glass-subtle"
+                      className="sg-well"
                       style={{
                         padding: '10px 12px',
                         borderColor: site.ok ? 'rgba(52,211,153,0.35)' : 'rgba(251,113,133,0.38)'
@@ -492,6 +707,8 @@ export default function SettingsSpace() {
                 </div>
               </>
             )}
+              </>
+            )}
           </div>
         </div>
       )}
@@ -506,7 +723,8 @@ export default function SettingsSpace() {
               <div
                 key={p.key}
                 onClick={() => setSelProv(p.key)}
-                className="sg-glass-subtle"
+                className="sg-well"
+                data-vb-list-row="true"
                 style={{
                   padding: '9px 12px',
                   cursor: 'pointer',
@@ -527,7 +745,8 @@ export default function SettingsSpace() {
               <div
                 key={p.key}
                 onClick={() => setSelProv(p.key)}
-                className="sg-glass-subtle"
+                className="sg-well"
+                data-vb-list-row="true"
                 style={{
                   padding: '9px 12px',
                   cursor: 'pointer',
@@ -546,7 +765,8 @@ export default function SettingsSpace() {
             <div style={{ fontSize: 11.5, color: 'var(--sg-text-3)', padding: '10px 8px 4px' }}>语音转录引擎</div>
             <div
               onClick={() => setSelProv('asr')}
-              className="sg-glass-subtle"
+              className="sg-well"
+              data-vb-list-row="true"
               style={{
                 padding: '9px 12px',
                 cursor: 'pointer',
@@ -588,6 +808,7 @@ export default function SettingsSpace() {
                 </div>
                 <div style={{ fontWeight: 600, fontSize: 13.5, marginTop: 6 }}>云端 OpenAI 兼容转写 API（可选）</div>
                 <Input
+                  allowClear
                   placeholder="接口地址，如 https://api.openai.com/v1"
                   value={draft.asrCloudBaseUrl}
                   onChange={(e) => setDraft({ ...draft, asrCloudBaseUrl: e.target.value })}
@@ -598,12 +819,14 @@ export default function SettingsSpace() {
                   onChange={(e) => setDraft({ ...draft, asrCloudApiKey: e.target.value })}
                 />
                 <Input
+                  allowClear
                   placeholder="模型名，如 whisper-1 / whisper-large-v3"
                   value={draft.asrCloudModel}
                   onChange={(e) => setDraft({ ...draft, asrCloudModel: e.target.value })}
                 />
                 <div style={{ fontWeight: 600, fontSize: 13.5, marginTop: 6 }}>自定义 OpenAI 兼容 LLM（全局回退 / 自定义中转）</div>
                 <Input
+                  allowClear
                   data-testid="custom-llm-baseurl"
                   placeholder="Base URL（如 https://api.deepseek.com/v1）"
                   value={draft.llmBaseUrl}
@@ -616,6 +839,7 @@ export default function SettingsSpace() {
                   onChange={(e) => setDraft({ ...draft, llmApiKey: e.target.value })}
                 />
                 <Input
+                  allowClear
                   data-testid="custom-llm-model"
                   placeholder="Model（如 deepseek-chat / gpt-4o-mini）"
                   value={draft.llmModel}
@@ -658,6 +882,7 @@ export default function SettingsSpace() {
                     {selProv === 'aliyun' && aliyunSub === 'img' ? (
                       <>
                         <Input
+                          allowClear
                           placeholder="阿里云 AccessKey ID"
                           value={cred.accessKeyId ?? ''}
                           onChange={(e) => updateProviderField('aliyun', { accessKeyId: e.target.value })}
@@ -668,6 +893,7 @@ export default function SettingsSpace() {
                           onChange={(e) => updateProviderField('aliyun', { accessKeySecret: e.target.value })}
                         />
                         <Input
+                          allowClear
                           placeholder="Region（默认 cn-beijing）"
                           value={cred.region ?? 'cn-beijing'}
                           onChange={(e) => updateProviderField('aliyun', { region: e.target.value })}
@@ -678,6 +904,7 @@ export default function SettingsSpace() {
                         <div>
                           <div style={{ fontSize: 12, color: 'var(--sg-text-2)', marginBottom: 4 }}>API Base URL</div>
                           <Input
+                            allowClear
                             value={cred.baseUrl ?? meta.defaultBase}
                             onChange={(e) => updateProviderField(selProv, { baseUrl: e.target.value })}
                           />
@@ -695,6 +922,7 @@ export default function SettingsSpace() {
                         <div>
                           <div style={{ fontSize: 12, color: 'var(--sg-text-2)', marginBottom: 4 }}>默认模型名</div>
                           <Input
+                            allowClear
                             value={cred.model ?? meta.defaultModel}
                             onChange={(e) => updateProviderField(selProv, { model: e.target.value })}
                           />
@@ -747,7 +975,7 @@ export default function SettingsSpace() {
 
       {/* ================= TAB 4: 总结提示词 ================= */}
       {tab === 'prompts' && (
-        <div className="sg-glass" style={{ maxWidth: 860, margin: '0 auto', padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div className="sg-glass" style={{ maxWidth: 'min(1120px, 100%)', margin: '0 auto', padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
             <div className="sg-subtabs">
               <button className={`sg-subtab ${promptScope === 'system' ? 'active' : ''}`} onClick={() => setPromptScope('system')}>
@@ -769,7 +997,7 @@ export default function SettingsSpace() {
             {prompts
               .filter((p) => (promptScope === 'system' ? p.isSystem : !p.isSystem))
               .map((p) => (
-                <div key={p.id} className="sg-glass-subtle" style={{ padding: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
+                <div key={p.id} className="sg-well" data-vb-list-row="true" style={{ padding: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
                   <div style={{ flex: 1 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       <span style={{ fontWeight: 650, fontSize: 14 }}>{p.name}</span>
@@ -804,7 +1032,7 @@ export default function SettingsSpace() {
 
       {/* ================= TAB 5: Cookie 与浏览器扩展 ================= */}
       {tab === 'cookies' && (
-        <div className="sg-glass" style={{ maxWidth: 860, margin: '0 auto', padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="sg-glass" style={{ maxWidth: 'min(1120px, 100%)', margin: '0 auto', padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
             <div>
               <div style={{ fontWeight: 650, fontSize: 15 }}>站点 Cookie 与浏览器嗅探桥</div>
@@ -858,7 +1086,7 @@ export default function SettingsSpace() {
               <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无 Cookie，点击上方「从内置浏览器同步」或导入 Netscape cookies.txt" />
             ) : (
               Object.entries(draft.cookies).map(([dom, val]) => (
-                <div key={dom} className="sg-glass-subtle" style={{ padding: '8px 12px', display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
+                <div key={dom} className="sg-well" data-vb-list-row="true" style={{ padding: '8px 12px', display: 'flex', justifyContent: 'space-between', fontSize: 12 }}>
                   <span className="vb-mono" style={{ color: 'var(--sg-accent)' }}>{dom}</span>
                   <span className="vb-mono" style={{ color: 'var(--sg-text-3)' }}>{val.length} 字符</span>
                 </div>
@@ -870,7 +1098,7 @@ export default function SettingsSpace() {
 
       {/* ================= TAB 6: 菜单与外观设置 ================= */}
       {tab === 'menu' && (
-        <div className="sg-glass" style={{ maxWidth: 820, margin: '0 auto', padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="sg-glass" style={{ maxWidth: 'min(1120px, 100%)', margin: '0 auto', padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
             <div>
               <div style={{ fontWeight: 650, fontSize: 15 }}>底部悬浮 Dock 菜单自定义</div>
@@ -901,7 +1129,8 @@ export default function SettingsSpace() {
                 return (
                   <div
                     key={item.id}
-                    className="sg-glass-subtle"
+                    className="sg-well"
+                    data-vb-list-row="true"
                     style={{ padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
                   >
                     <Space>
@@ -926,15 +1155,29 @@ export default function SettingsSpace() {
               })}
           </div>
 
+          <div className="sg-well" style={{ padding: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 14 }}>
+            <div>
+              <div style={{ fontWeight: 600, fontSize: 13 }}>{t('系统托盘', 'System Tray')}</div>
+              <div style={{ fontSize: 12, color: 'var(--sg-text-2)', marginTop: 2 }}>
+                {t('关闭主窗口时最小化到系统托盘，下载与转写任务继续在后台运行', 'Minimize to the system tray on close; downloads keep running in the background')}
+              </div>
+            </div>
+            <Switch
+              data-testid="close-to-tray-switch"
+              checked={draft.closeToTray !== false}
+              onChange={(v) => setDraft({ ...draft, closeToTray: v })}
+            />
+          </div>
+
           <div className="sg-well" style={{ padding: 14, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 14 }}>
             <Space>
               <span>视觉主题：</span>
               <div className="sg-subtabs">
                 <button className={`sg-subtab ${mode === 'dark' ? 'active' : ''}`} onClick={() => setMode('dark')}>
-                  深空极光 Dark
+                  Studio Graphite 深色
                 </button>
                 <button className={`sg-subtab ${mode === 'light' ? 'active' : ''}`} onClick={() => setMode('light')}>
-                  冰雾玻璃 Light
+                  Porcelain Daylight 浅色
                 </button>
               </div>
             </Space>
@@ -954,6 +1197,39 @@ export default function SettingsSpace() {
             </Space>
           </div>
 
+          <div className="sg-well" style={{ padding: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 14 }}>
+            <div style={{ maxWidth: 620 }}>
+              <div style={{ fontWeight: 600, fontSize: 13 }}>减弱动态效果 · Reduced Motion</div>
+              <div style={{ fontSize: 12, color: 'var(--sg-text-2)', marginTop: 2 }}>
+                关闭界面过渡、弹性回弹、列表高亮滑动、解析冲击波与加载扫光，仅保留即时状态变化。选择「始终开启」会覆盖系统设置并强制生效。
+              </div>
+            </div>
+            <div className="sg-subtabs" role="radiogroup" aria-label="减弱动态效果">
+              {(
+                [
+                  ['system', '跟随系统'],
+                  ['on', '始终开启'],
+                  ['off', '始终关闭']
+                ] as Array<[NonNullable<AppSettings['reduceMotion']>, string]>
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  role="radio"
+                  aria-checked={(draft.reduceMotion ?? 'system') === val}
+                  className={`sg-subtab ${(draft.reduceMotion ?? 'system') === val ? 'active' : ''}`}
+                  data-testid={`reduce-motion-${val}`}
+                  onClick={() => {
+                    setDraft({ ...draft, reduceMotion: val });
+                    void saveDraft({ reduceMotion: val });
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
             <button className="sg-primary-btn" disabled={saving} onClick={() => void saveDraft()}>
               <SaveOutlined /> 保存菜单与外观
@@ -962,9 +1238,247 @@ export default function SettingsSpace() {
         </div>
       )}
 
+      {/* ================= TAB: 快捷键 ================= */}
+      {tab === 'shortcuts' && draft && (
+        <div style={{ maxWidth: 'min(1120px, 100%)', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div className="sg-glass" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
+              <div>
+                <div style={{ fontWeight: 650, fontSize: 15 }}>全局快捷键</div>
+                <div style={{ fontSize: 12.5, color: 'var(--sg-text-2)', marginTop: 4, lineHeight: 1.6 }}>
+                  点击右侧组合键后直接按下新快捷键即可录入；需包含 Ctrl / Alt / Win 修饰键（F1–F12 可单独使用）。录入时按 Esc 取消，保存后立即生效。
+                </div>
+              </div>
+              <Button
+                icon={<ReloadOutlined />}
+                onClick={() => {
+                  setDraft({ ...draft, shortcuts: { ...DEFAULT_SHORTCUTS } });
+                  message.success('已恢复默认快捷键，点击保存后生效');
+                }}
+              >
+                恢复默认
+              </Button>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {SHORTCUT_DEFS.map((def) => {
+                const current = effShortcuts[def.id] || '';
+                return (
+                  <div
+                    key={def.id}
+                    className="sg-well"
+                    data-vb-list-row="true"
+                    data-testid={`shortcut-row-${def.id}`}
+                    style={{
+                      padding: '12px 14px',
+                      borderRadius: 12,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 14
+                    }}
+                  >
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontWeight: 600, fontSize: 13.5 }}>{def.label}</div>
+                      <div style={{ fontSize: 12, color: 'var(--sg-text-3)', marginTop: 2 }}>{def.description}</div>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, flex: 'none' }}>
+                      <ShortcutRecorder
+                        actionId={def.id}
+                        value={current}
+                        checkConflict={(combo) => {
+                          const hit = SHORTCUT_DEFS.find((d) => d.id !== def.id && effShortcuts[d.id] === combo);
+                          return hit ? hit.label : null;
+                        }}
+                        onCommit={(combo) => {
+                          setDraft({ ...draft, shortcuts: { ...effShortcuts, [def.id]: combo } });
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="sg-shortcut-clear"
+                        data-testid={`shortcut-clear-${def.id}`}
+                        title="清除快捷键"
+                        aria-label={`清除 ${def.label} 快捷键`}
+                        disabled={!current}
+                        onClick={() => setDraft({ ...draft, shortcuts: { ...effShortcuts, [def.id]: '' } })}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 12, color: 'var(--sg-text-3)' }}>
+                快捷键配置会随「配置备份」一起导出与恢复。
+              </span>
+              <button
+                className="sg-primary-btn"
+                data-testid="shortcuts-save-btn"
+                disabled={saving}
+                onClick={() => void saveDraft({ shortcuts: effShortcuts })}
+              >
+                <SaveOutlined /> 保存快捷键
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ================= TAB 7: 关于与系统诊断 ================= */}
+      {/* ================= TAB: 隐私与安全透明中心 ================= */}
+      {tab === 'privacy' && (
+        <div style={{ maxWidth: 'min(1120px, 100%)', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div className="sg-glass" style={{ padding: 20, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+            <div>
+              <div style={{ fontWeight: 650, fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <SafetyCertificateOutlined style={{ color: 'var(--sg-ok)' }} /> 隐私与安全透明中心
+              </div>
+              <div style={{ fontSize: 12.5, color: 'var(--sg-text-2)', marginTop: 4, maxWidth: 720 }}>
+                本地优先：所有数据都在这台电脑上。这里列出应用保存的本地数据、会连接的外部域名、密钥的加密状态与内置浏览器隔离配置。
+              </div>
+            </div>
+            <Button icon={<ReloadOutlined />} onClick={() => void window.videobox.privacyReport().then(setPrivacy).catch(() => undefined)}>
+              刷新数据清单
+            </Button>
+          </div>
+
+          {!privacy ? (
+            <div className="sg-glass" style={{ padding: 20, fontSize: 13, color: 'var(--sg-text-3)' }}>正在读取隐私与安全状态…</div>
+          ) : (
+            <>
+              <div className="sg-glass" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ fontWeight: 650, fontSize: 15 }}>本地数据清单</div>
+                {privacy.dataEntries.map((entry) => {
+                  const target =
+                    entry.key === 'temp' || entry.key === 'logs' || entry.key === 'diagnostics' || entry.key === 'browser'
+                      ? (entry.key as 'temp' | 'logs' | 'diagnostics' | 'browser')
+                      : null;
+                  return (
+                    <div key={entry.key} className="sg-well" data-vb-list-row="true" style={{ padding: '12px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div style={{ fontWeight: 600, fontSize: 13.5 }}>{entry.label}</div>
+                        <div className="vb-mono" style={{ fontSize: 11, color: 'var(--sg-text-3)', marginTop: 2, wordBreak: 'break-all' }}>{entry.path}</div>
+                        <div style={{ fontSize: 12, color: 'var(--sg-text-2)', marginTop: 3 }}>
+                          {entry.exists ? `${entry.files} 个文件 · ${(entry.sizeBytes / 1024 / 1024).toFixed(1)} MB` : '当前不存在'} · {entry.note}
+                        </div>
+                      </div>
+                      <Space>
+                        {entry.key === 'userData' && (
+                          <Button size="small" icon={<FolderOpenOutlined />} onClick={() => void window.videobox.openDataDir()}>打开</Button>
+                        )}
+                        {entry.key === 'downloads' && (
+                          <Button size="small" icon={<FolderOpenOutlined />} onClick={() => void window.videobox.openPath(entry.path)}>打开</Button>
+                        )}
+                        {target && (
+                          <Button
+                            size="small"
+                            danger
+                            icon={<ClearOutlined />}
+                            loading={privacyBusy === target}
+                            onClick={async () => {
+                              setPrivacyBusy(target);
+                              try {
+                                const r = await window.videobox.privacyClear(target);
+                                if (r.ok) message.success(r.message || '已清理');
+                                else message.error(r.message || '清理失败');
+                                setPrivacy(await window.videobox.privacyReport());
+                              } catch (e) {
+                                message.error(e instanceof Error ? e.message : String(e));
+                              } finally {
+                                setPrivacyBusy('');
+                              }
+                            }}
+                          >
+                            {target === 'browser' ? '清除缓存与登录态' : '清理'}
+                          </Button>
+                        )}
+                      </Space>
+                    </div>
+                  );
+                })}
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <Button
+                    size="small"
+                    loading={privacyBusy === 'finishedDownloads'}
+                    onClick={async () => {
+                      setPrivacyBusy('finishedDownloads');
+                      try {
+                        const r = await window.videobox.privacyClear('finishedDownloads');
+                        if (r.ok) message.success(r.message || '已清理');
+                        else message.error(r.message || '清理失败');
+                        setPrivacy(await window.videobox.privacyReport());
+                      } finally {
+                        setPrivacyBusy('');
+                      }
+                    }}
+                  >
+                    清理已结束的下载记录（不删除磁盘文件）
+                  </Button>
+                </div>
+              </div>
+
+              <div className="sg-glass" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ fontWeight: 650, fontSize: 15 }}>外部连接清单（共 {privacy.endpoints.length} 个端点）</div>
+                {privacy.endpoints.map((ep, i) => (
+                  <div key={i} className="sg-well" data-vb-list-row="true" style={{ padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontWeight: 600, fontSize: 13, display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <GlobalOutlined />
+                        <span className="vb-mono">{ep.host}</span>
+                        <Tag bordered={false} color={ep.enabled ? 'success' : 'default'}>{ep.enabled ? '已启用' : '未启用'}</Tag>
+                      </div>
+                      <div style={{ fontSize: 12.5, color: 'var(--sg-text-2)', marginTop: 3 }}>{ep.purpose}</div>
+                      <div style={{ fontSize: 12, color: 'var(--sg-text-3)', marginTop: 2 }}>发送内容：{ep.dataSent}</div>
+                    </div>
+                    <Tag bordered={false}>{ep.category}</Tag>
+                  </div>
+                ))}
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16 }}>
+                <div className="sg-glass" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ fontWeight: 650, fontSize: 15 }}>密钥与凭证存储</div>
+                  <div className="sg-well" style={{ padding: '10px 12px', fontSize: 12.5 }}>
+                    系统安全存储（safeStorage）：<Tag color={privacy.secrets.safeStorageAvailable ? 'success' : 'warning'} bordered={false}>{privacy.secrets.safeStorageAvailable ? '可用' : '不可用'}</Tag>
+                    {privacy.secrets.encryptedStored ? <Tag color="success" bordered={false}>已有密文</Tag> : null}
+                    {privacy.secrets.plaintextLegacyCount > 0 ? <Tag color="warning" bordered={false}>遗留明文 {privacy.secrets.plaintextLegacyCount} 项</Tag> : null}
+                  </div>
+                  <div style={{ fontSize: 12.5, color: 'var(--sg-text-2)' }}>
+                    已保存 Cookie 的域名数：{privacy.secrets.cookiesStored} · 解析桥接 Token：{privacy.secrets.parseServiceTokenStored ? '已配置（加密保存）' : '未配置'}
+                  </div>
+                  {privacy.secrets.configuredProviders.map((p) => (
+                    <div key={p.key} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, gap: 8 }}>
+                      <span>{p.label} {p.model ? <span style={{ color: 'var(--sg-text-3)' }}>· {p.model}</span> : null}</span>
+                      <span style={{ color: 'var(--sg-text-3)' }}>{p.enabled ? (p.hasKey ? '已启用 · 密钥已存' : '已启用 · 无需密钥') : '未启用'}</span>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="sg-glass" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ fontWeight: 650, fontSize: 15 }}>内置浏览器隔离与 Rust Worker</div>
+                  <div style={{ fontSize: 12.5, color: 'var(--sg-text-2)', lineHeight: 1.8 }}>
+                    上下文隔离（contextIsolation）：<strong>{privacy.browser.contextIsolation ? '开启' : '关闭'}</strong> ·
+                    Node 注入（nodeIntegration）：<strong>{privacy.browser.nodeIntegration ? '开启' : '关闭'}</strong> ·
+                    Web 安全：<strong>{privacy.browser.webSecurity ? '开启' : '关闭'}</strong>
+                  </div>
+                  <div style={{ fontSize: 12.5, color: 'var(--sg-text-2)' }}>
+                    去广告：{privacy.browser.adblockEnabled ? '已启用' : '已关闭'} · 自定义规则 {privacy.browser.adblockCustomRules} 条 · 白名单 {privacy.browser.adblockWhitelist} 个站点
+                  </div>
+                  <div style={{ fontSize: 12.5, color: 'var(--sg-text-2)' }}>
+                    Rust Worker：{privacy.worker.available ? (privacy.worker.running ? '运行中' : '可用（按需启动）') : '未就位（回退 Node 下载器）'} · 进行中 {privacy.worker.pendingJobs} 个任务
+                  </div>
+                  <div className="vb-mono" style={{ fontSize: 11, color: 'var(--sg-text-3)', wordBreak: 'break-all' }}>Journal：{privacy.worker.journalPath}</div>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
       {tab === 'about' && (
-        <div style={{ maxWidth: 860, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div style={{ maxWidth: 'min(1120px, 100%)', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div className="sg-glass" style={{ padding: 20, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
               <img
@@ -974,13 +1488,64 @@ export default function SettingsSpace() {
               />
               <div>
                 <div style={{ fontSize: 12, color: 'var(--sg-text-3)' }}>当前版本</div>
-                <div className="vb-mono" style={{ fontSize: 24, fontWeight: 700, marginTop: 2 }}>VideoBox V2.0.0</div>
+                <div className="vb-mono" style={{ fontSize: 24, fontWeight: 700, marginTop: 2 }}>VideoBox V2.1.0</div>
                 <div style={{ fontSize: 12.5, color: 'var(--sg-text-2)', marginTop: 4 }}>
                   开源无广告 · 本地优先 · 桌面多媒体与 AI 创作空间
                 </div>
               </div>
             </div>
             <Space>
+              <Button
+                icon={<SyncOutlined spin={updateChecking} />}
+                loading={updateChecking}
+                onClick={async () => {
+                  setUpdateChecking(true);
+                  try {
+                    const r = await window.videobox.checkUpdate(draft?.updateChannel ?? settings?.updateChannel ?? 'stable');
+                    if (!r.ok) {
+                      message.warning(r.error || '检查更新失败');
+                    } else if (r.hasUpdate && r.latestVersion) {
+                      setUpdateResult(r);
+                      modal.confirm({
+                        title: `发现新版本 V${r.latestVersion}${r.prerelease ? '（抢先体验）' : ''}`,
+                        width: 560,
+                        content: (
+                          <div style={{ fontSize: 13, lineHeight: 1.6 }}>
+                            <div>当前版本：V{r.currentVersion} · 通道：{r.channel === 'beta' ? '抢先体验' : '稳定版'}{r.publishedAt ? ` · 发布时间：${r.publishedAt.slice(0, 10)}` : ''}</div>
+                            {r.notes ? <div style={{ marginTop: 8, color: 'var(--sg-text-2)', whiteSpace: 'pre-wrap', maxHeight: 180, overflowY: 'auto' }}>{r.notes}</div> : null}
+                            {r.assets && r.assets.length > 0 && (
+                              <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                <div style={{ fontWeight: 600 }}>发布资产（点击下载）</div>
+                                {r.assets.map((a) => (
+                                  <div key={a.name} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
+                                    <span className="vb-mono" style={{ fontSize: 11.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}</span>
+                                    <Space size={6}>
+                                      <Tag bordered={false}>{a.kind}</Tag>
+                                      <Button size="small" onClick={() => void window.videobox.openReleaseAsset(a.url)}>下载</Button>
+                                    </Space>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        ),
+                        okText: '打开发布页',
+                        cancelText: '关闭',
+                        onOk: () => {
+                          if (r.releaseUrl) void window.videobox.openExternal(r.releaseUrl);
+                        }
+                      });
+                    } else {
+                      setUpdateResult(r);
+                      message.success(`当前已是最新版本 V${r.currentVersion}`);
+                    }
+                  } finally {
+                    setUpdateChecking(false);
+                  }
+                }}
+              >
+                检查更新
+              </Button>
               <Button icon={<ReloadOutlined />} onClick={refreshDiag}>重新诊断</Button>
               <Button
                 icon={<DownloadOutlined />}
@@ -991,13 +1556,120 @@ export default function SettingsSpace() {
               >
                 导出本地诊断日志
               </Button>
+              <Button
+                type="primary"
+                icon={<BugOutlined />}
+                loading={bundleBusy}
+                onClick={async () => {
+                  setBundleBusy(true);
+                  try {
+                    const r = await window.videobox.createDiagnosticBundle({ page: 'settings-about' });
+                    if (r.ok && r.path) {
+                      message.success(`脱敏诊断包已生成：${r.path}`, 4);
+                      void window.videobox.showInFolder(r.path);
+                    } else {
+                      message.error(r.error || '生成失败');
+                    }
+                  } finally {
+                    setBundleBusy(false);
+                  }
+                }}
+              >
+                生成脱敏诊断包
+              </Button>
+              <Button
+                icon={<FileTextOutlined />}
+                onClick={async () => {
+                  const r = await window.videobox.issueTemplate({ page: 'settings-about' });
+                  if (r.ok && r.url) {
+                    const open = await window.videobox.openExternal(r.url);
+                    if (!open.ok) message.error(open.error || '打开失败');
+                  } else {
+                    message.error(r.error || '生成反馈模板失败');
+                  }
+                }}
+              >
+                预填 GitHub Issue
+              </Button>
             </Space>
+          </div>
+
+          <div className="sg-glass" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ fontWeight: 650, fontSize: 15 }}>更新通道与自动检查</div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+              <div style={{ maxWidth: 640, fontSize: 12.5, color: 'var(--sg-text-2)' }}>
+                稳定版只获取正式 Release；抢先体验版优先获取 GitHub 上的预发布版本。下方会展示当前通道的最近一次检查结果与可下载资产。
+              </div>
+              <Space wrap>
+                <div className="sg-subtabs">
+                  {(['stable', 'beta'] as const).map((ch) => (
+                    <button
+                      key={ch}
+                      type="button"
+                      className={`sg-subtab ${(draft?.updateChannel ?? settings?.updateChannel ?? 'stable') === ch ? 'active' : ''}`}
+                      data-testid={`update-channel-${ch}`}
+                      onClick={() => {
+                        if (draft) setDraft({ ...draft, updateChannel: ch });
+                        void saveDraft({ updateChannel: ch });
+                      }}
+                    >
+                      {ch === 'stable' ? '稳定版' : '抢先体验'}
+                    </button>
+                  ))}
+                </div>
+                <Switch
+                  checked={draft?.autoCheckUpdates !== false}
+                  onChange={(v) => {
+                    if (draft) setDraft({ ...draft, autoCheckUpdates: v });
+                    void saveDraft({ autoCheckUpdates: v });
+                  }}
+                  checkedChildren="自动检查"
+                  unCheckedChildren="手动检查"
+                />
+              </Space>
+            </div>
+            {updateResult && (
+              <div className="sg-well" style={{ padding: 12, fontSize: 12.5, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div>
+                  最近检查：最新 <strong>V{updateResult.latestVersion}</strong> · 通道 {updateResult.channel === 'beta' ? '抢先体验' : '稳定版'} ·{' '}
+                  {updateResult.hasUpdate ? <Tag color="processing" bordered={false}>有更新</Tag> : <Tag color="success" bordered={false}>已是最新</Tag>}
+                </div>
+                {(updateResult.assets ?? []).map((a) => (
+                  <div key={a.name} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <span className="vb-mono" style={{ fontSize: 11.5 }}>{a.name} <span style={{ color: 'var(--sg-text-3)' }}>· {a.kind} · {(a.size / 1024 / 1024).toFixed(1)} MB</span></span>
+                    <Button size="small" icon={<CloudDownloadOutlined />} onClick={() => void window.videobox.openReleaseAsset(a.url)}>下载资产</Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="sg-glass" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ fontWeight: 650, fontSize: 15 }}>更新日志</div>
+            {changelog.length === 0 ? (
+              <div style={{ fontSize: 12.5, color: 'var(--sg-text-3)' }}>暂无更新日志</div>
+            ) : (
+              changelog.slice(0, 4).map((entry) => (
+                <div key={entry.version} className="sg-well" style={{ padding: '12px 14px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <Tag color="blue" bordered={false}>v{entry.version}</Tag>
+                    <strong style={{ fontSize: 13.5 }}>{entry.title}</strong>
+                    {entry.date && <span className="vb-mono" style={{ fontSize: 11, color: 'var(--sg-text-3)' }}>{entry.date}</span>}
+                  </div>
+                  <ul style={{ margin: '8px 0 0 18px', padding: 0, fontSize: 12.5, color: 'var(--sg-text-2)', lineHeight: 1.7 }}>
+                    {entry.items.slice(0, 10).map((it, i) => (
+                      <li key={i}>{it}</li>
+                    ))}
+                  </ul>
+                </div>
+              ))
+            )}
           </div>
 
           <div className="sg-glass" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ fontWeight: 650, fontSize: 15 }}>运行环境与引擎健康自检</div>
             {(diag?.items ?? []).map((it) => (
-              <div key={it.key} className="sg-glass-subtle" style={{ padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+              <div key={it.key} className="sg-well" data-vb-list-row="true" style={{ padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
                 <div>
                   <div style={{ fontWeight: 600, fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 8 }}>
                     {it.ok ? (
@@ -1014,8 +1686,60 @@ export default function SettingsSpace() {
               </div>
             ))}
           </div>
+
+          <div className="sg-glass" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div>
+              <div style={{ fontWeight: 650, fontSize: 15 }}>配置备份与数据目录</div>
+              <div style={{ fontSize: 12.5, color: 'var(--sg-text-2)', marginTop: 4 }}>
+                导出下载设置、清晰度偏好、外观与 Dock、自定义提示词与去广告规则；不会导出 API Key、AccessKey 与 Cookie 等凭证。恢复时只合并非敏感配置，保留本机已有密钥。
+              </div>
+            </div>
+            <Space wrap>
+              <Button
+                icon={<DownloadOutlined />}
+                onClick={async () => {
+                  const r = await window.videobox.exportConfigBackup();
+                  if (r.canceled) return;
+                  if (r.ok) {
+                    message.success(`配置备份已导出：${r.path}（${r.prompts ?? 0} 条自定义提示词，${r.rules ?? 0} 条去广告规则）`);
+                  } else {
+                    message.error(`导出失败：${r.error || '未知错误'}`);
+                  }
+                }}
+              >
+                导出配置备份
+              </Button>
+              <Button
+                icon={<ImportOutlined />}
+                onClick={async () => {
+                  const r = await window.videobox.importConfigBackup();
+                  if (r.canceled) return;
+                  if (r.ok) {
+                    await refreshSettings();
+                    message.success(
+                      `已恢复配置：设置${r.settingsApplied ? '已更新' : '无变化'} · ${r.promptsRestored ?? 0} 条提示词${r.adblockApplied ? ' · 去广告规则已合并' : ''}`
+                    );
+                  } else {
+                    message.error(`导入失败：${r.error || '备份文件无效'}`);
+                  }
+                }}
+              >
+                导入配置备份
+              </Button>
+              <Button
+                icon={<FolderOpenOutlined />}
+                onClick={async () => {
+                  const r = await window.videobox.openDataDir();
+                  if (!r.ok) message.error(`打开数据目录失败：${r.error || '未知错误'}`);
+                }}
+              >
+                打开数据目录
+              </Button>
+            </Space>
+          </div>
         </div>
       )}
+      </div>
 
       {/* Prompt Edit / Clone Modal */}
       <Modal
@@ -1043,16 +1767,19 @@ export default function SettingsSpace() {
         {promptModal && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <Input
+              allowClear
               placeholder="模板名称"
               value={promptModal.name ?? ''}
               onChange={(e) => setPromptModal({ ...promptModal, name: e.target.value })}
             />
             <Input
+              allowClear
               placeholder="简短说明（用途）"
               value={promptModal.description ?? ''}
               onChange={(e) => setPromptModal({ ...promptModal, description: e.target.value })}
             />
             <Input.TextArea
+              allowClear
               rows={7}
               placeholder="请输入发给大模型的系统提示词（System Prompt）"
               value={promptModal.content ?? ''}

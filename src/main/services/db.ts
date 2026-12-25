@@ -6,6 +6,7 @@ import * as path from 'path';
 import { app } from 'electron';
 import type {
   AiMediaTaskRow,
+  AssetRow,
   CreatorTaskRow,
   DownloadTaskRow,
   ParseTaskRow,
@@ -122,10 +123,36 @@ const DDL_STATEMENTS: string[] = [
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 )`,
+  `CREATE TABLE IF NOT EXISTS asset (
+  id TEXT PRIMARY KEY,
+  download_task_id TEXT,
+  title TEXT NOT NULL DEFAULT '',
+  platform TEXT,
+  uploader TEXT,
+  source_url TEXT,
+  cover_url TEXT,
+  media_kind TEXT NOT NULL DEFAULT 'other',
+  file_type TEXT NOT NULL DEFAULT 'video',
+  local_path TEXT NOT NULL,
+  ext TEXT,
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  width INTEGER,
+  height INTEGER,
+  duration_sec REAL,
+  quality TEXT,
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  note TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+)`,
   `CREATE INDEX IF NOT EXISTS idx_download_status ON download_task(status)`,
   `CREATE INDEX IF NOT EXISTS idx_parse_batch ON parse_task(batch_id)`,
   `CREATE INDEX IF NOT EXISTS idx_summary_updated ON summary_record(updated_at DESC)`,
-  `CREATE INDEX IF NOT EXISTS idx_ai_media_kind ON ai_media_task(kind, created_at DESC)`
+  `CREATE INDEX IF NOT EXISTS idx_ai_media_kind ON ai_media_task(kind, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_asset_updated ON asset(updated_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_asset_platform ON asset(platform)`,
+  `CREATE INDEX IF NOT EXISTS idx_asset_source ON asset(source_url)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_asset_local_path ON asset(local_path)`
 ];
 
 const SYSTEM_PROMPTS: Array<{ id: string; name: string; description: string; content: string; isDefault?: boolean }> = [
@@ -449,7 +476,23 @@ export function updateDownloadTask(id: string, patch: Partial<DownloadTaskRow>):
   return merged;
 }
 
+const EXT_FILE_KIND: Record<string, string> = {
+  jpg: 'image', jpeg: 'image', png: 'image', webp: 'image', gif: 'image', bmp: 'image', avif: 'image',
+  mp3: 'audio', m4a: 'audio', aac: 'audio', wav: 'audio', flac: 'audio', ogg: 'audio', opus: 'audio',
+  srt: 'subtitle', vtt: 'subtitle', ass: 'subtitle', ssa: 'subtitle',
+  md: 'text', markdown: 'text', txt: 'text', json: 'text',
+  mp4: 'video', mkv: 'video', mov: 'video', webm: 'video', avi: 'video', flv: 'video', m4v: 'video', ts: 'video'
+};
+
+/** 读取时按磁盘扩展名校准 fileType：旧版本记录可能把图片/音频/文章都写成 'video'，校准后预览与分类才不会错 */
+function accurateFileType(savePath: string, stored: unknown): string {
+  const m = String(savePath || '').split(/[?#]/)[0].match(/\.([A-Za-z0-9]{1,8})$/);
+  const byExt = m ? EXT_FILE_KIND[m[1].toLowerCase()] : undefined;
+  return byExt ?? String(stored ?? 'video');
+}
+
 function mapDownloadRow(r: Record<string, unknown>): DownloadTaskRow {
+  const savePath = String(r.save_path ?? '');
   return {
     id: String(r.id),
     masterId: (r.master_id as string | null) ?? null,
@@ -458,8 +501,8 @@ function mapDownloadRow(r: Record<string, unknown>): DownloadTaskRow {
     variantQuality: String(r.variant_quality ?? ''),
     variantUrl: String(r.variant_url ?? ''),
     title: String(r.title ?? ''),
-    savePath: String(r.save_path ?? ''),
-    fileType: String(r.file_type ?? 'video'),
+    savePath,
+    fileType: accurateFileType(savePath, r.file_type),
     status: String(r.status ?? 'pending') as DownloadTaskRow['status'],
     progress: Number(r.progress ?? 0),
     downloadedBytes: Number(r.downloaded_bytes ?? 0),
@@ -807,4 +850,123 @@ export function upsertAiMediaTask(task: AiMediaTaskRow): AiMediaTaskRow {
 
 export function deleteAiMediaTask(id: string): void {
   getDb().prepare('DELETE FROM ai_media_task WHERE id = ?').run(id);
+}
+
+// ---------- asset（素材资产库） ----------
+function mapAsset(r: Record<string, unknown>): AssetRow {
+  const tags = parseJsonSafe<unknown>(r.tags_json, []);
+  const mediaKindRaw = String(r.media_kind ?? 'other');
+  const mediaKind: AssetRow['mediaKind'] =
+    mediaKindRaw === 'video' || mediaKindRaw === 'audio' || mediaKindRaw === 'image' || mediaKindRaw === 'text' || mediaKindRaw === 'subtitle'
+      ? mediaKindRaw
+      : 'other';
+  return {
+    id: String(r.id),
+    downloadTaskId: (r.download_task_id as string | null) ?? null,
+    title: String(r.title ?? ''),
+    platform: (r.platform as string | null) ?? null,
+    uploader: (r.uploader as string | null) ?? null,
+    sourceUrl: (r.source_url as string | null) ?? null,
+    coverUrl: (r.cover_url as string | null) ?? null,
+    mediaKind,
+    fileType: String(r.file_type ?? 'video'),
+    localPath: String(r.local_path ?? ''),
+    ext: (r.ext as string | null) ?? null,
+    sizeBytes: Number(r.size_bytes ?? 0),
+    width: r.width === null || r.width === undefined ? null : Number(r.width),
+    height: r.height === null || r.height === undefined ? null : Number(r.height),
+    durationSec: r.duration_sec === null || r.duration_sec === undefined ? null : Number(r.duration_sec),
+    quality: (r.quality as string | null) ?? null,
+    tags: Array.isArray(tags) ? tags.filter((t): t is string => typeof t === 'string') : [],
+    note: String(r.note ?? ''),
+    createdAt: Number(r.created_at ?? 0),
+    updatedAt: Number(r.updated_at ?? 0)
+  };
+}
+
+export function listAssetRows(limit = 500): AssetRow[] {
+  const rows = getDb()
+    .prepare('SELECT * FROM asset ORDER BY updated_at DESC LIMIT ?')
+    .all(limit) as Array<Record<string, unknown>>;
+  return rows.map(mapAsset);
+}
+
+export function getAssetRow(id: string): AssetRow | undefined {
+  const r = getDb().prepare('SELECT * FROM asset WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+  return r ? mapAsset(r) : undefined;
+}
+
+export function findAssetByLocalPath(localPath: string): AssetRow | undefined {
+  const r = getDb().prepare('SELECT * FROM asset WHERE local_path = ?').get(localPath) as
+    | Record<string, unknown>
+    | undefined;
+  return r ? mapAsset(r) : undefined;
+}
+
+export function upsertAssetRow(input: Partial<AssetRow> & { id: string; localPath: string; title: string }): AssetRow {
+  const now = Date.now();
+  const existing = getAssetRow(input.id);
+  const merged: AssetRow = {
+    id: input.id,
+    downloadTaskId: input.downloadTaskId ?? existing?.downloadTaskId ?? null,
+    title: input.title ?? existing?.title ?? '',
+    platform: input.platform ?? existing?.platform ?? null,
+    uploader: input.uploader ?? existing?.uploader ?? null,
+    sourceUrl: input.sourceUrl ?? existing?.sourceUrl ?? null,
+    coverUrl: input.coverUrl ?? existing?.coverUrl ?? null,
+    mediaKind: input.mediaKind ?? existing?.mediaKind ?? 'other',
+    fileType: input.fileType ?? existing?.fileType ?? 'video',
+    localPath: input.localPath ?? existing?.localPath ?? '',
+    ext: input.ext ?? existing?.ext ?? null,
+    sizeBytes: input.sizeBytes ?? existing?.sizeBytes ?? 0,
+    width: input.width ?? existing?.width ?? null,
+    height: input.height ?? existing?.height ?? null,
+    durationSec: input.durationSec ?? existing?.durationSec ?? null,
+    quality: input.quality ?? existing?.quality ?? null,
+    tags: input.tags ?? existing?.tags ?? [],
+    note: input.note ?? existing?.note ?? '',
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now
+  };
+  getDb()
+    .prepare(
+      `INSERT INTO asset(id, download_task_id, title, platform, uploader, source_url, cover_url, media_kind,
+        file_type, local_path, ext, size_bytes, width, height, duration_sec, quality, tags_json, note, created_at, updated_at)
+       VALUES(@id, @download_task_id, @title, @platform, @uploader, @source_url, @cover_url, @media_kind,
+        @file_type, @local_path, @ext, @size_bytes, @width, @height, @duration_sec, @quality, @tags_json, @note, @created_at, @updated_at)
+       ON CONFLICT(id) DO UPDATE SET download_task_id=excluded.download_task_id, title=excluded.title,
+        platform=excluded.platform, uploader=excluded.uploader, source_url=excluded.source_url,
+        cover_url=excluded.cover_url, media_kind=excluded.media_kind, file_type=excluded.file_type,
+        local_path=excluded.local_path, ext=excluded.ext, size_bytes=excluded.size_bytes,
+        width=excluded.width, height=excluded.height, duration_sec=excluded.duration_sec,
+        quality=excluded.quality, tags_json=excluded.tags_json, note=excluded.note, updated_at=excluded.updated_at`
+    )
+    .run({
+      id: merged.id,
+      download_task_id: merged.downloadTaskId,
+      title: merged.title,
+      platform: merged.platform,
+      uploader: merged.uploader,
+      source_url: merged.sourceUrl,
+      cover_url: merged.coverUrl,
+      media_kind: merged.mediaKind,
+      file_type: merged.fileType,
+      local_path: merged.localPath,
+      ext: merged.ext,
+      size_bytes: merged.sizeBytes,
+      width: merged.width,
+      height: merged.height,
+      duration_sec: merged.durationSec,
+      quality: merged.quality,
+      tags_json: JSON.stringify(merged.tags),
+      note: merged.note,
+      created_at: merged.createdAt,
+      updated_at: merged.updatedAt
+    });
+  return merged;
+}
+
+export function deleteAssetRow(id: string): boolean {
+  const r = getDb().prepare('DELETE FROM asset WHERE id = ?').run(id);
+  return r.changes > 0;
 }

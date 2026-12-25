@@ -45,27 +45,98 @@ import {
   SyncOutlined,
   UserOutlined
 } from '@ant-design/icons';
-import type { BrowserCapturedItem, DownloadTaskRow, FlatEntry, ParseResult, ParseTaskRow } from '../../shared/types';
+import { prewarmParseShockwave, triggerParseShockwave } from '../utils/parseShockwave';
+import type {
+  BrowserCapturedItem,
+  DefaultQualityPreference,
+  DownloadTaskRow,
+  FlatEntry,
+  ParseResult,
+  ParseTaskRow
+} from '../../shared/types';
+import { pickPreferredVariantIndex, QUALITY_PREF_OPTIONS } from '../../shared/types';
 import { useAppStore, vbMediaUrl } from '../theme';
 import { fmtBytes, fmtDuration, fmtSpeed, isTaskError } from '../components/format';
 import { copyText } from '../utils/clipboard';
 import { extractUrls, firstUrl, platformFromUrl } from '../utils/extract';
 import StatusTag from '../components/StatusTag';
+import { PLATFORM_LOGOS, type PlatformLogoKey } from '../components/platformLogos';
 
-const SITE_GRID = [
-  { label: 'TikTok / 抖外', url: 'https://www.tiktok.com/' },
-  { label: 'Instagram', url: 'https://www.instagram.com/' },
-  { label: 'X / Twitter', url: 'https://x.com/' },
-  { label: '抖音', url: 'https://www.douyin.com/' },
-  { label: '小红书', url: 'https://www.xiaohongshu.com/' },
-  { label: 'Bilibili / B站', url: 'https://www.bilibili.com/' },
-  { label: 'YouTube / 油管', url: 'https://www.youtube.com/' },
-  { label: 'Facebook / 脸书', url: 'https://www.facebook.com/' },
-  { label: 'Kwai / 快海外', url: 'https://www.kwai.com/' },
-  { label: '快手', url: 'https://www.kuaishou.com/' },
-  { label: 'Vimeo / V站', url: 'https://vimeo.com/' },
-  { label: '新片场', url: 'https://www.xinpianchang.com/' }
+// ---------------------------------------------------------------------------
+// 媒体类型判定：以磁盘文件的真实扩展名为准。
+// 历史记录里的 fileType 可能仍是旧逻辑写入的 'video'，不能拿它决定「用什么方式预览 / 归到哪个分类」，
+// 否则图文（webp/jpg）、音频（m4a/mp3）、长文章（md）都会被错误地按视频弹窗打开而无法预览。
+// ---------------------------------------------------------------------------
+const IMAGE_EXTS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif'];
+const VIDEO_EXTS = ['mp4', 'mkv', 'mov', 'webm', 'avi', 'flv', 'm4v', 'ts'];
+const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'opus'];
+const SUBTITLE_EXTS = ['srt', 'vtt', 'ass', 'ssa'];
+const TEXT_EXTS = ['md', 'markdown', 'txt', 'json'];
+
+function fileExtOf(p: string): string {
+  const noQuery = (p || '').split(/[?#]/)[0];
+  return (noQuery.match(/\.([A-Za-z0-9]{1,8})$/)?.[1] || '').toLowerCase();
+}
+
+type PreviewKind = 'video' | 'audio' | 'image' | 'text' | 'subtitle';
+
+function previewKindOf(row: Pick<DownloadTaskRow, 'savePath' | 'fileType'>): PreviewKind {
+  const ext = fileExtOf(row.savePath);
+  if (IMAGE_EXTS.includes(ext)) return 'image';
+  if (AUDIO_EXTS.includes(ext)) return 'audio';
+  if (SUBTITLE_EXTS.includes(ext)) return 'subtitle';
+  if (TEXT_EXTS.includes(ext)) return 'text';
+  if (VIDEO_EXTS.includes(ext)) return 'video';
+  // 扩展名缺失 / 未知时再回退到记录里的 fileType
+  const ft = String(row.fileType || '').toLowerCase();
+  if (ft === 'cover' || ft === 'image') return 'image';
+  if (ft === 'audio') return 'audio';
+  if (ft === 'subtitle') return 'subtitle';
+  if (ft === 'text') return 'text';
+  return 'video';
+}
+
+/** 列表分面 / 计数使用的归类（同样以真实扩展名为准，修正旧记录被归到「视频」的问题） */
+function effectiveFileType(row: Pick<DownloadTaskRow, 'savePath' | 'fileType'>): 'video' | 'audio' | 'image' | 'text' {
+  const k = previewKindOf(row);
+  return k === 'subtitle' ? 'text' : k;
+}
+
+const SITE_GRID: Array<{ key: PlatformLogoKey; label: string; url: string }> = [
+  { key: 'tiktok', label: 'TikTok / 抖外', url: 'https://www.tiktok.com/' },
+  { key: 'instagram', label: 'Instagram', url: 'https://www.instagram.com/' },
+  { key: 'x', label: 'X / Twitter', url: 'https://x.com/' },
+  { key: 'douyin', label: '抖音', url: 'https://www.douyin.com/' },
+  { key: 'xiaohongshu', label: '小红书', url: 'https://www.xiaohongshu.com/' },
+  { key: 'bilibili', label: 'Bilibili / B站', url: 'https://www.bilibili.com/' },
+  { key: 'youtube', label: 'YouTube / 油管', url: 'https://www.youtube.com/' },
+  { key: 'facebook', label: 'Facebook / 脸书', url: 'https://www.facebook.com/' },
+  { key: 'kwai', label: 'Kwai / 快海外', url: 'https://www.kwai.com/' },
+  { key: 'kuaishou', label: '快手', url: 'https://www.kuaishou.com/' },
+  { key: 'vimeo', label: 'Vimeo / V站', url: 'https://vimeo.com/' },
+  { key: 'xinpianchang', label: '新片场', url: 'https://www.xinpianchang.com/' }
 ];
+
+function formatExitIp(info: {
+  ip: string;
+  country: string;
+  city: string;
+  region: string;
+  asn: string;
+}): string {
+  const loc: string[] = [];
+  for (const part of [info.city, info.region, info.country]) {
+    const p = (part || '').trim();
+    if (!p) continue;
+    if (loc.some((x) => x.toLowerCase() === p.toLowerCase())) continue;
+    loc.push(p);
+  }
+  const asnNum = (info.asn || '').replace(/^AS/i, '');
+  const parts = [info.ip];
+  if (loc.length > 0) parts.push(loc.join(', '));
+  if (asnNum) parts.push(asnNum);
+  return parts.filter(Boolean).join(' · ');
+}
 
 type DlSubTab = 'parse' | 'batch' | 'list' | 'browser';
 type ParseMode = 'single' | 'channel' | 'search' | 'playlist' | 'sniff';
@@ -74,6 +145,46 @@ interface ParsedEntry {
   task: ParseTaskRow;
   result: ParseResult;
   elapsedSec: number;
+}
+
+const PARSE_SNAPSHOT_KEY = 'videobox.downloader.parse.v1';
+const PARSE_MODES: ParseMode[] = ['single', 'channel', 'search', 'playlist', 'sniff'];
+
+interface ParseSnapshot {
+  input: string;
+  entries: ParsedEntry[];
+  parseMode: ParseMode;
+  searchSite: 'youtube' | 'bilibili';
+  savedAt: number;
+}
+
+function normalizeParseSnapshot(raw: unknown): ParseSnapshot | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const rawEntries = Array.isArray(obj.entries) ? obj.entries : [];
+  const entries = rawEntries.filter((e): e is ParsedEntry => {
+    if (!e || typeof e !== 'object') return false;
+    const item = e as Partial<ParsedEntry>;
+    return Boolean(item.task?.id && item.result?.title && Array.isArray(item.result?.variants));
+  });
+  return {
+    input: typeof obj.input === 'string' ? obj.input : '',
+    // 仅保留最新一条解析结果，避免旧记录与新记录堆叠
+    entries: entries.slice(0, 1),
+    parseMode: PARSE_MODES.includes(obj.parseMode as ParseMode) ? (obj.parseMode as ParseMode) : 'single',
+    searchSite: obj.searchSite === 'bilibili' ? 'bilibili' : 'youtube',
+    savedAt: typeof obj.savedAt === 'number' && Number.isFinite(obj.savedAt) ? obj.savedAt : 0
+  };
+}
+
+function readLocalParseSnapshot(): ParseSnapshot | null {
+  try {
+    const raw = localStorage.getItem(PARSE_SNAPSHOT_KEY);
+    if (!raw) return null;
+    return normalizeParseSnapshot(JSON.parse(raw) as unknown);
+  } catch {
+    return null;
+  }
 }
 
 interface BatchItem {
@@ -90,22 +201,25 @@ interface BatchItem {
 
 export default function DownloaderSpace() {
   const { message } = AntApp.useApp();
-  const { t, subTab, navigate, handoff, clearHandoff, downloads, refreshDownloads, dispatchHandoff } =
+  const { t, subTab, navigate, handoff, clearHandoff, downloads, refreshDownloads, dispatchHandoff, settings } =
     useAppStore();
 
+  const bootSnap = useMemo(() => readLocalParseSnapshot(), []);
   const [tab, setTab] = useState<DlSubTab>((subTab as DlSubTab) || 'parse');
-  const [parseMode, setParseMode] = useState<ParseMode>('single');
-  const [input, setInput] = useState('');
-  const [searchSite, setSearchSite] = useState<'youtube' | 'bilibili'>('youtube');
+  const [parseMode, setParseMode] = useState<ParseMode>(bootSnap?.parseMode || 'single');
+  const [input, setInput] = useState(bootSnap?.input || '');
+  const [searchSite, setSearchSite] = useState<'youtube' | 'bilibili'>(bootSnap?.searchSite || 'youtube');
   const [parsing, setParsing] = useState(false);
   const [parseSeconds, setParseSeconds] = useState(0);
-  const [entries, setEntries] = useState<ParsedEntry[]>([]);
+  const [entries, setEntries] = useState<ParsedEntry[]>(bootSnap?.entries || []);
   const [selectedVideoIdx, setSelectedVideoIdx] = useState<Record<string, number>>({});
   const [flatEntries, setFlatEntries] = useState<FlatEntry[]>([]);
   const [selectedFlatUrls, setSelectedFlatUrls] = useState<string[]>([]);
   const [lastError, setLastError] = useState<{ url: string; message: string } | null>(null);
   const [exitIpText, setExitIpText] = useState<string>('');
+  const [exitIpTitle, setExitIpTitle] = useState<string>('');
   const [ipLoading, setIpLoading] = useState(false);
+  const ipProbedRef = useRef(false);
 
   // Batch tab state
   const [batchText, setBatchText] = useState('');
@@ -113,7 +227,12 @@ export default function DownloaderSpace() {
   const [batchSelectedIds, setBatchSelectedIds] = useState<string[]>([]);
   const [batchParseFilter, setBatchParseFilter] = useState<string>('all');
   const [batchDlFilter, setBatchDlFilter] = useState<string>('all');
-  const [batchQualityPref, setBatchQualityPref] = useState<'best' | '1080p' | 'audio'>('best');
+  const [batchQualityPref, setBatchQualityPref] = useState<DefaultQualityPreference>(
+    () => settings?.defaultQuality ?? 'best'
+  );
+  useEffect(() => {
+    if (settings?.defaultQuality) setBatchQualityPref(settings.defaultQuality);
+  }, [settings?.defaultQuality]);
   const [batchSaveCover, setBatchSaveCover] = useState(false);
   const [batchSaveText, setBatchSaveText] = useState(false);
   const [batchRunning, setBatchRunning] = useState(false);
@@ -123,6 +242,27 @@ export default function DownloaderSpace() {
   const [listFacet, setListFacet] = useState<'all' | 'video' | 'audio' | 'image' | 'text'>('all');
   const [listPage, setListPage] = useState(1);
   const [previewTask, setPreviewTask] = useState<DownloadTaskRow | null>(null);
+  const [previewText, setPreviewText] = useState('');
+  const [previewError, setPreviewError] = useState('');
+  // 图集缩略图菜单：同一时间只展开一张解析结果卡的菜单
+  const [imageMenuOpenId, setImageMenuOpenId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setPreviewText('');
+    setPreviewError('');
+    if (previewTask) {
+      const k = previewKindOf(previewTask);
+      if (k === 'text' || k === 'subtitle') {
+        void window.videobox.readTextFile(previewTask.savePath).then((r) => {
+          if (alive) setPreviewText(r.content ?? r.error ?? '');
+        });
+      }
+    }
+    return () => {
+      alive = false;
+    };
+  }, [previewTask]);
 
   // Browser & Sniff tab state
   const [browserUrl, setBrowserUrl] = useState('https://www.douyin.com/');
@@ -149,6 +289,93 @@ export default function DownloaderSpace() {
       offCap();
     };
   }, []);
+
+  // 上次解析结果与输入框链接持久化：
+  // 1) localStorage 同步恢复（零闪烁）；2) userData 落盘文件兜底（隐藏到托盘/强制结束也不丢）；
+  // 3) 数据库解析历史作为最后兜底。
+  useEffect(() => {
+    let cancelled = false;
+    const fallbackFromHistory = (): void => {
+      if (handoff && handoff.target === 'downloader' && handoff.url) return;
+      void window.videobox
+        .listParseHistory()
+        .then((rows) => {
+          if (cancelled) return;
+          const lastDone = rows.find((r) => r.status === 'done' && r.resultJson);
+          if (!lastDone?.resultJson) return;
+          try {
+            const result = JSON.parse(lastDone.resultJson) as ParseResult;
+            if (!result || !result.title) return;
+            setEntries((prev) =>
+              prev.length > 0
+                ? prev
+                : [
+                    {
+                      task: lastDone,
+                      result,
+                      elapsedSec: Math.max(0.1, (lastDone.updatedAt - lastDone.createdAt) / 1000)
+                    }
+                  ]
+            );
+            setInput((prev) => prev || lastDone.sourceUrl);
+          } catch {
+            // 历史结果损坏时忽略
+          }
+        })
+        .catch(() => undefined);
+    };
+
+    void window.videobox
+      .loadParseState()
+      .then((remoteRaw) => {
+        if (cancelled) return;
+        const remote = normalizeParseSnapshot(remoteRaw);
+        const local = bootSnap;
+        const useRemote = Boolean(
+          remote &&
+            (!local ||
+              remote.savedAt >= local.savedAt ||
+              (remote.entries.length > 0 && local.entries.length === 0))
+        );
+        const chosen = useRemote ? remote : local;
+        if (useRemote && remote) {
+          setInput(remote.input);
+          setEntries(remote.entries);
+          setParseMode(remote.parseMode);
+          setSearchSite(remote.searchSite);
+        }
+        if (!chosen || chosen.entries.length === 0) fallbackFromHistory();
+      })
+      .catch(() => {
+        if (!cancelled && (!bootSnap || bootSnap.entries.length === 0)) fallbackFromHistory();
+      });
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const snapshot: ParseSnapshot = {
+      input,
+      entries: entries.slice(0, 1),
+      parseMode,
+      searchSite,
+      savedAt: Date.now()
+    };
+    try {
+      localStorage.setItem(PARSE_SNAPSHOT_KEY, JSON.stringify(snapshot));
+    } catch {
+      // 存储空间不足时忽略
+    }
+    const timer = setTimeout(() => {
+      void window.videobox
+        .saveParseState(snapshot as unknown as Record<string, unknown>)
+        .catch(() => undefined);
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [input, entries, parseMode, searchSite]);
 
   // Receive cross-module handoff from Home or Command Palette
   useEffect(() => {
@@ -214,7 +441,11 @@ export default function DownloaderSpace() {
   const startTimer = () => {
     setParseSeconds(0);
     if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = setInterval(() => setParseSeconds((s) => s + 1), 1000);
+    const startedAt = performance.now();
+    // 0.1 秒精度：每 100ms 刷新一次当前解析耗时
+    timerRef.current = setInterval(() => {
+      setParseSeconds(Math.max(0.1, (performance.now() - startedAt) / 1000));
+    }, 100);
   };
   const stopTimer = () => {
     if (timerRef.current) {
@@ -227,17 +458,30 @@ export default function DownloaderSpace() {
     setIpLoading(true);
     try {
       const res = await window.videobox.networkTest();
-      if (res.ipInfo) {
-        setExitIpText(`${res.ipInfo.ip} · ${res.ipInfo.country} ${res.ipInfo.city}`);
+      if (res.ipInfo && res.ipInfo.ip) {
+        setExitIpText(formatExitIp(res.ipInfo));
+        setExitIpTitle(
+          [res.ipInfo.isp, res.ipInfo.org, res.ipInfo.asn].filter((x, i, arr) => x && arr.indexOf(x) === i).join(' · ')
+        );
       } else {
         setExitIpText(t('暂未获取到外网出口 IP', 'Exit IP unavailable'));
+        setExitIpTitle('');
       }
     } catch {
       setExitIpText(t('网络检测失败', 'Probe failed'));
+      setExitIpTitle('');
     } finally {
       setIpLoading(false);
     }
   };
+
+  // 首次进入解析页时自动探测并显示当前出口 IP
+  useEffect(() => {
+    if (tab !== 'parse' || ipProbedRef.current) return;
+    ipProbedRef.current = true;
+    void refreshExitIp();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
 
   async function doParse(urlOverride?: string) {
     const raw = (urlOverride ?? input).trim();
@@ -295,9 +539,8 @@ export default function DownloaderSpace() {
         setLastError({ url, message: error ?? '解析失败' });
         message.error('解析失败：' + (error ?? '未知错误'));
       } else {
-        setEntries((prev) =>
-          [{ task, result, elapsedSec }, ...prev.filter((e) => e.task.id !== task.id)].slice(0, 15)
-        );
+        // 新解析成功即替换旧结果，始终仅展示最新一条解析记录
+        setEntries([{ task, result, elapsedSec }]);
         message.success(`解析成功：${result.title.slice(0, 32)}`);
       }
     } catch (e) {
@@ -346,7 +589,7 @@ export default function DownloaderSpace() {
       `平台：${r.platform}`,
       `链接：${r.canonicalUrl}`,
       '',
-      r.description || '（无正文简介）'
+      r.articleMarkdown || r.description || '（无正文简介）'
     ]
       .filter(Boolean)
       .join('\n');
@@ -415,21 +658,45 @@ export default function DownloaderSpace() {
       const ptList = await window.videobox.listParseHistory();
       const pt = ptList.find((p) => p.id === it.parseTaskId);
       let variantIdx = 0;
+      let imageBatchIdx: number[] = [];
       if (pt?.resultJson) {
         try {
           const pr = JSON.parse(pt.resultJson) as ParseResult;
-          if (batchQualityPref === 'audio') {
-            const idx = pr.variants.findIndex((v) => v.quality.toLowerCase() === 'audio');
-            if (idx >= 0) variantIdx = idx;
-          } else if (batchQualityPref === '1080p') {
-            const idx = pr.variants.findIndex((v) => v.quality.includes('1080'));
-            if (idx >= 0) variantIdx = idx;
-          }
+          const imgIdx = pr.variants
+            .map((v, i) => ({ v, i }))
+            .filter((x) => x.v.quality.toLowerCase().startsWith('image'))
+            .map((x) => x.i);
+          const hasVideo = pr.variants.some((v) => {
+            const q = v.quality.toLowerCase();
+            const e = v.ext.toLowerCase();
+            return (
+              !q.startsWith('image') &&
+              q !== 'audio' &&
+              !q.startsWith('article') &&
+              !['mp3', 'm4a', 'wav', 'flac', 'aac', 'md', 'markdown', 'txt'].includes(e)
+            );
+          });
+          // 图文笔记：批量下载时一次拿走全部图片，而不是只下第一张
+          if (pr.mediaKind === 'images' || (imgIdx.length > 0 && !hasVideo)) imageBatchIdx = imgIdx;
+          variantIdx = pickPreferredVariantIndex(pr.variants, batchQualityPref);
           if (batchSaveCover && pr.coverUrl) void window.videobox.saveCoverAsset(it.parseTaskId!);
           if (batchSaveText) void saveCopywriting(pr);
         } catch {
           // ignore
         }
+      }
+      if (imageBatchIdx.length > 0) {
+        const rs = await window.videobox.createDownloadBatch({
+          parseTaskId: it.parseTaskId!,
+          variantIndexes: imageBatchIdx
+        });
+        if (Array.isArray(rs) && rs.length > 0) {
+          ok += 1;
+          setBatchItems((prev) =>
+            prev.map((x) => (x.id === it.id ? { ...x, downloadTaskId: rs[0].id, downloadStatus: 'downloading' } : x))
+          );
+        }
+        continue;
       }
       const r = await window.videobox.createDownload({ parseTaskId: it.parseTaskId!, variantIndex: variantIdx });
       if (!isTaskError(r)) {
@@ -464,10 +731,7 @@ export default function DownloaderSpace() {
   const facetCounts = useMemo(() => {
     const c = { all: scopedRows.length, video: 0, audio: 0, image: 0, text: 0 };
     for (const r of scopedRows) {
-      if (r.fileType === 'audio') c.audio += 1;
-      else if (r.fileType === 'image' || r.fileType === 'cover') c.image += 1;
-      else if (r.fileType === 'subtitle' || r.fileType === 'text') c.text += 1;
-      else c.video += 1;
+      c[effectiveFileType(r)] += 1;
     }
     return c;
   }, [scopedRows]);
@@ -475,10 +739,7 @@ export default function DownloaderSpace() {
   const filteredListRows = useMemo(() => {
     return scopedRows.filter((r) => {
       if (listFacet === 'all') return true;
-      if (listFacet === 'audio') return r.fileType === 'audio';
-      if (listFacet === 'image') return r.fileType === 'image' || r.fileType === 'cover';
-      if (listFacet === 'text') return r.fileType === 'subtitle' || r.fileType === 'text';
-      return r.fileType === 'video';
+      return effectiveFileType(r) === listFacet;
     });
   }, [scopedRows, listFacet]);
 
@@ -532,7 +793,7 @@ export default function DownloaderSpace() {
 
       {/* ================= TAB 1: 视频解析 ================= */}
       {tab === 'parse' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="sg-panel">
           {/* 5 Parse Modes + Exit IP */}
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
             <div className="sg-subtabs">
@@ -549,30 +810,48 @@ export default function DownloaderSpace() {
                   key={m}
                   className={`sg-subtab ${parseMode === m ? 'active' : ''}`}
                   onClick={() => setParseMode(m)}
-                  style={{ fontSize: 12.5, padding: '5px 12px' }}
                 >
                   {label}
                 </button>
               ))}
             </div>
 
-            <div className="vb-mono" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--sg-text-2)' }}>
-              <span>{exitIpText || t('当前出口 IP：点击检测', 'Exit IP: click probe')}</span>
-              <Button size="small" type="text" loading={ipLoading} onClick={() => void refreshExitIp()} style={{ color: 'var(--sg-accent)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+              <span
+                className="sg-tag vb-num"
+                title={exitIpTitle || undefined}
+                style={{
+                  height: 28,
+                  padding: '0 10px',
+                  borderRadius: 8,
+                  fontSize: 11.5,
+                  maxWidth: 460,
+                  display: 'inline-block',
+                  lineHeight: '26px',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                {ipLoading && !exitIpText
+                  ? t('正在检测出口 IP…', 'Probing exit IP...')
+                  : exitIpText || t('当前出口 IP：点击检测', 'Exit IP: click probe')}
+              </span>
+              <Button size="small" type="text" loading={ipLoading} onClick={() => void refreshExitIp()} style={{ color: 'var(--sg-accent)', fontWeight: 600 }}>
                 {t('刷新 IP', 'Refresh IP')}
               </Button>
             </div>
           </div>
 
-          {/* Border-Beam Parse Capsule */}
-          <div className={`sg-beam-wrap ${parsing ? 'active' : ''}`}>
-            <div className="sg-beam-inner" style={{ padding: 18 }}>
-              <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          {/* Sculptural Parse Capsule */}
+          <div className={`sg-beam-wrap sg-hero-input ${parsing ? 'active' : ''}`}>
+            <div className="sg-beam-inner" style={{ padding: 11 }}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                 {parseMode === 'search' && (
                   <Select
                     value={searchSite}
                     onChange={setSearchSite}
-                    style={{ width: 130 }}
+                    style={{ width: 132 }}
                     size="large"
                     options={[
                       { value: 'youtube', label: 'YouTube' },
@@ -581,6 +860,7 @@ export default function DownloaderSpace() {
                   />
                 )}
                 <Input
+                  allowClear
                   size="large"
                   data-testid="parse-url-input"
                   prefix={parseMode === 'search' ? <SearchOutlined /> : <LinkOutlined style={{ color: 'var(--sg-accent)' }} />}
@@ -598,19 +878,27 @@ export default function DownloaderSpace() {
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   onPressEnter={() => void doParse()}
+                  style={{ flex: 1, minWidth: 260, height: 46 }}
                 />
                 <button
-                  className="sg-primary-btn"
+                  className="sg-primary-btn vb-edge-flow"
                   data-testid="parse-submit-btn"
                   disabled={parsing}
-                  onClick={() => void doParse()}
-                  style={{ height: 42, padding: '0 22px', whiteSpace: 'nowrap' }}
+                  onPointerDown={() => {
+                    if (!parsing) prewarmParseShockwave();
+                  }}
+                  onClick={(e) => {
+                    if (parsing) return;
+                    if (input.trim() && parseMode !== 'sniff') triggerParseShockwave(e.currentTarget);
+                    void doParse();
+                  }}
+                  style={{ height: 46, padding: '0 24px', whiteSpace: 'nowrap', borderRadius: 12, fontSize: 14 }}
                 >
-                  {parsing ? `${t('解析中', 'Parsing')} ${parseSeconds}s` : parseMode === 'sniff' ? t('打开嗅探', 'Sniff') : t('开始解析', 'Parse')}
+                  {parsing ? `${t('解析中', 'Parsing')} ${parseSeconds.toFixed(1)}s` : parseMode === 'sniff' ? t('打开嗅探', 'Sniff') : t('开始解析', 'Parse')}
                 </button>
               </div>
               {input && parseMode === 'single' && firstUrl(input) && (
-                <div style={{ marginTop: 8, fontSize: 12, color: 'var(--sg-text-2)' }}>
+                <div style={{ marginTop: 9, paddingLeft: 3, fontSize: 12, color: 'var(--sg-text-2)', display: 'flex', alignItems: 'center', gap: 6 }}>
                   {t('识别平台：', 'Platform: ')}
                   <span className="sg-badge-accent">{platformFromUrl(firstUrl(input)!)?.label || '通用/直链'}</span>
                 </div>
@@ -618,13 +906,16 @@ export default function DownloaderSpace() {
             </div>
           </div>
 
+          {/* 解析结果区：仅此区域滚动，上方模式切换与输入胶囊固定 */}
+          <div className="sg-results-scroll">
           {/* Error Banner */}
           {lastError && (
             <div
               className="sg-glass"
               style={{
                 padding: '12px 16px',
-                borderColor: 'rgba(251, 113, 133, 0.45)',
+                borderColor: 'rgba(239, 68, 68, 0.38)',
+                background: 'var(--sg-err-soft)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -711,7 +1002,8 @@ export default function DownloaderSpace() {
                   return (
                     <div
                       key={item.url}
-                      className="sg-glass-subtle"
+                      className="sg-well"
+                      data-vb-list-row="true"
                       style={{ padding: '8px 12px', display: 'flex', alignItems: 'center', gap: 10 }}
                     >
                       <Checkbox
@@ -743,14 +1035,26 @@ export default function DownloaderSpace() {
           {/* Parsed Single Video Cards (Compact DataTool-parity with Quality Dropdown) */}
           {entries.map(({ task, result, elapsedSec }) => {
             const indexed = result.variants.map((v, origIdx) => ({ v, origIdx }));
-            const imageVariants = indexed.filter((x) => x.v.quality.toLowerCase().startsWith('image'));
-            const audioVariants = indexed.filter(
-              (x) => x.v.quality.toLowerCase() === 'audio' || ['mp3', 'm4a', 'wav', 'flac', 'aac'].includes(x.v.ext.toLowerCase())
+            const isImageVar = (x: { v: ParseResult['variants'][number] }) => x.v.quality.toLowerCase().startsWith('image');
+            const isAudioVar = (x: { v: ParseResult['variants'][number] }) =>
+              x.v.quality.toLowerCase() === 'audio' || ['mp3', 'm4a', 'wav', 'flac', 'aac'].includes(x.v.ext.toLowerCase());
+            const isArticleVar = (x: { v: ParseResult['variants'][number] }) =>
+              ['md', 'markdown', 'txt'].includes(x.v.ext.toLowerCase()) || x.v.quality.toLowerCase().startsWith('article');
+            const imageVariants = indexed.filter((x) => isImageVar(x));
+            const articleVariants = indexed.filter((x) => isArticleVar(x));
+            const audioVariants = indexed.filter((x) => isAudioVar(x));
+            const videoVariants = indexed.filter((x) => !isImageVar(x) && !isArticleVar(x) && !isAudioVar(x));
+            const isArticle = result.mediaKind === 'article' || articleVariants.length > 0;
+            const isImageNote = result.mediaKind === 'images' || (imageVariants.length > 0 && videoVariants.length === 0);
+            const preferredOrigIdx = pickPreferredVariantIndex(result.variants, settings?.defaultQuality);
+            const preferredLocalIdx = Math.max(
+              0,
+              videoVariants.findIndex((x) => x.origIdx === preferredOrigIdx)
             );
-            const videoVariants = indexed.filter(
-              (x) => !x.v.quality.toLowerCase().startsWith('image') && x.v.quality.toLowerCase() !== 'audio' && !['mp3', 'm4a', 'wav', 'flac', 'aac'].includes(x.v.ext.toLowerCase())
+            const activeLocalIdx = Math.min(
+              selectedVideoIdx[task.id] ?? preferredLocalIdx,
+              Math.max(0, videoVariants.length - 1)
             );
-            const activeLocalIdx = Math.min(selectedVideoIdx[task.id] ?? 0, Math.max(0, videoVariants.length - 1));
             const activeVideo = videoVariants[activeLocalIdx];
 
             const videoMenuItems = videoVariants.map((item, localIdx) => {
@@ -852,31 +1156,47 @@ export default function DownloaderSpace() {
               }
             ];
 
-            const imageMenuItems = imageVariants.map((item, idx) => ({
-              key: `img-${item.origIdx}`,
-              label: (
-                <div className="sg-quality-menu-item">
-                  <span>图片 {idx + 1}</span>
-                  <button
-                    type="button"
-                    className="sg-quality-copy-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void copyText(item.v.url);
-                      message.success(`已复制图片 ${idx + 1} 直链`);
-                    }}
-                  >
-                    <CopyOutlined style={{ fontSize: 12 }} />
-                  </button>
-                </div>
-              ),
-              onClick: () => void enqueueVariant(task.id, item.origIdx, `${result.title}-img${idx + 1}`)
-            }));
+            // 图集：主按钮一次下载全部图片（走批量接口，共用同一 master 分组）
+            const enqueueAllImages = async () => {
+              if (imageVariants.length === 0) return;
+              const indexes = imageVariants.map((x) => x.origIdx);
+              const res = await window.videobox.createDownloadBatch({ parseTaskId: task.id, variantIndexes: indexes });
+              if (Array.isArray(res)) {
+                message.success(`已加入下载队列：全部 ${res.length} 张图片`);
+              } else {
+                message.error(res?.error || '加入下载队列失败');
+              }
+            };
+
+            // 长文章：Markdown / 纯文本 / 复制全文
+            const articleMenuItems = [
+              ...articleVariants.map((item) => ({
+                key: `art-${item.origIdx}`,
+                label: (
+                  <div className="sg-quality-menu-item">
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <FileTextOutlined style={{ fontSize: 12 }} />
+                      <span>{item.v.ext.toLowerCase() === 'md' ? '保存为 Markdown（.md）' : '保存为纯文本（.txt）'}</span>
+                    </span>
+                  </div>
+                ),
+                onClick: () => void enqueueVariant(task.id, item.origIdx, result.title)
+              })),
+              {
+                key: 'art-copy',
+                label: '复制文章全文',
+                onClick: () => {
+                  void copyText(result.articleMarkdown || result.description || result.title);
+                  message.success('已复制文章全文');
+                }
+              }
+            ];
 
             return (
               <div key={task.id} className="sg-glass" style={{ padding: 18 }} data-testid="parse-result-card">
                 <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start' }}>
                   <div
+                    className="sg-parse-cover"
                     style={{
                       width: 152,
                       height: 92,
@@ -910,6 +1230,8 @@ export default function DownloaderSpace() {
                     >
                       {result.uploader && <span>{result.uploader}</span>}
                       <span>{result.platform}</span>
+                      {isImageNote && imageVariants.length > 0 && <span>图文 · {imageVariants.length} 张</span>}
+                      {isArticle && <span>长文章{result.articleWords ? ` · 约 ${result.articleWords} 字` : ''}</span>}
                       {result.durationSec ? <span>{fmtDuration(result.durationSec)}</span> : null}
                       {result.uploadDate && <span>{result.uploadDate}</span>}
                     </div>
@@ -970,7 +1292,8 @@ export default function DownloaderSpace() {
                         </div>
                       )}
 
-                      {result.coverUrl && (
+                      {/* 图文笔记的封面就是图片 1，不再重复展示「封面图」 */}
+                      {result.coverUrl && !isImageNote && (
                         <div className="sg-split-group sg-split-cover">
                           <button
                             type="button"
@@ -991,20 +1314,112 @@ export default function DownloaderSpace() {
 
                       {imageVariants.length > 0 && (
                         <div className="sg-split-group sg-split-cover">
+                          <Tooltip title={`点击一次下载全部 ${imageVariants.length} 张图片；展开可预览并单独下载`}>
+                            <button
+                              type="button"
+                              className="sg-split-main"
+                              data-testid="image-dl-all-btn"
+                              onClick={() => void enqueueAllImages()}
+                            >
+                              <PictureOutlined />
+                              <span>图片({imageVariants.length})</span>
+                            </button>
+                          </Tooltip>
+                          <Dropdown
+                            trigger={['click']}
+                            placement="bottomLeft"
+                            open={imageMenuOpenId === task.id}
+                            onOpenChange={(open) => setImageMenuOpenId(open ? task.id : null)}
+                            dropdownRender={() => (
+                              <div className="sg-img-menu" data-testid="image-menu-panel">
+                                <div className="sg-img-menu-head">
+                                  <span>共 {imageVariants.length} 张 · 点击缩略图单独下载</span>
+                                </div>
+                                <div className="sg-img-menu-list">
+                                  {imageVariants.map((item, idx) => (
+                                    <div
+                                      key={`img-${item.origIdx}`}
+                                      role="button"
+                                      tabIndex={0}
+                                      className="sg-img-menu-item"
+                                      data-testid={`image-menu-item-${idx + 1}`}
+                                      onClick={() => {
+                                        setImageMenuOpenId(null);
+                                        void enqueueVariant(task.id, item.origIdx, `${result.title}-图${idx + 1}`);
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter' || e.key === ' ') {
+                                          e.preventDefault();
+                                          setImageMenuOpenId(null);
+                                          void enqueueVariant(task.id, item.origIdx, `${result.title}-图${idx + 1}`);
+                                        }
+                                      }}
+                                    >
+                                      <span className="sg-img-menu-thumb">
+                                        <img
+                                          src={item.v.url}
+                                          alt={`图片 ${idx + 1}`}
+                                          loading="lazy"
+                                          referrerPolicy="no-referrer"
+                                          draggable={false}
+                                        />
+                                      </span>
+                                      <span className="sg-img-menu-meta">
+                                        <span className="sg-img-menu-name">图片 {idx + 1}</span>
+                                        <span className="sg-img-menu-sub">
+                                          {item.v.width && item.v.height ? `${item.v.width}×${item.v.height} · ` : ''}
+                                          {item.v.ext.toUpperCase()}
+                                        </span>
+                                      </span>
+                                      <Tooltip title="复制直链">
+                                        <button
+                                          type="button"
+                                          className="sg-quality-copy-btn"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            void copyText(item.v.url);
+                                            message.success(`已复制图片 ${idx + 1} 直链`);
+                                          }}
+                                        >
+                                          <CopyOutlined style={{ fontSize: 12 }} />
+                                        </button>
+                                      </Tooltip>
+                                      <DownloadOutlined className="sg-img-menu-dl" />
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          >
+                            <button
+                              type="button"
+                              className="sg-split-arrow"
+                              data-testid="image-dl-menu-btn"
+                              aria-label="展开图片列表"
+                            >
+                              <DownOutlined />
+                            </button>
+                          </Dropdown>
+                        </div>
+                      )}
+
+                      {articleVariants.length > 0 && (
+                        <div className="sg-split-group sg-split-article">
                           <button
                             type="button"
                             className="sg-split-main"
+                            data-testid="article-save-btn"
                             onClick={() => {
-                              imageVariants.forEach((it, idx) => {
-                                void enqueueVariant(task.id, it.origIdx, `${result.title}-img${idx + 1}`);
-                              });
+                              const mdVariant =
+                                articleVariants.find((x) => x.v.ext.toLowerCase() === 'md') || articleVariants[0];
+                              void enqueueVariant(task.id, mdVariant.origIdx, result.title);
                             }}
                           >
-                            <PictureOutlined />
-                            <span>图片({imageVariants.length})</span>
+                            <FileTextOutlined />
+                            <span>保存文章</span>
                           </button>
-                          <Dropdown trigger={['click']} menu={{ items: imageMenuItems }} placement="bottomLeft">
-                            <button type="button" className="sg-split-arrow" aria-label="选择图片">
+                          <Dropdown trigger={['click']} menu={{ items: articleMenuItems }} placement="bottomLeft">
+                            <button type="button" className="sg-split-arrow" aria-label="文章保存选项">
                               <DownOutlined />
                             </button>
                           </Dropdown>
@@ -1094,99 +1509,116 @@ export default function DownloaderSpace() {
 
           {/* 12+ Popular Site Quick Navigation */}
           <div className="sg-glass" style={{ padding: 18 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <div>
-                <div style={{ fontWeight: 650, fontSize: 14.5 }}>{t('热门网站快捷导航', 'Popular Sites Launchpad')}</div>
-                <div style={{ fontSize: 12, color: 'var(--sg-text-2)', marginTop: 2 }}>
-                  {t('内置浏览器深度集成：点击站点直接打开，支持登录态同步、流媒体嗅探与主页批量采集', 'Opens in built-in sniffing browser for cookie sync & creator capture')}
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginBottom: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                <span className="sg-icon-box tone-slate">
+                  <CompassOutlined />
+                </span>
+                <div style={{ minWidth: 0 }}>
+                  <div className="sg-tool-title">{t('热门网站快捷导航', 'Popular Sites Launchpad')}</div>
+                  <div style={{ fontSize: 12, color: 'var(--sg-text-2)', marginTop: 2 }}>
+                    {t('内置浏览器深度集成：点击站点直接打开，支持登录态同步、流媒体嗅探与主页批量采集', 'Opens in built-in sniffing browser for cookie sync & creator capture')}
+                  </div>
                 </div>
               </div>
               <Button size="small" icon={<CompassOutlined />} onClick={() => setTab('browser')}>
                 {t('进入采集面板', 'Capture Panel')}
               </Button>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(168px, 1fr))', gap: 10 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(188px, 1fr))', gap: 8 }}>
               {SITE_GRID.map((site) => (
                 <div
                   key={site.label}
-                  className="sg-glass-subtle"
+                  className="sg-well sg-card-hover sg-site-card"
                   onClick={() => {
                     setBrowserUrl(site.url);
                     void window.videobox.openCaptureBrowser(site.url);
                     message.success(`已在内置浏览器打开 ${site.label}`);
                   }}
-                  style={{
-                    padding: '11px 14px',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    fontSize: 13,
-                    fontWeight: 500
-                  }}
                 >
-                  <span>{site.label}</span>
-                  <span style={{ color: 'var(--sg-text-3)', fontSize: 11 }}>↗</span>
+                  <span className="sg-site-card-main">
+                    <img src={PLATFORM_LOGOS[site.key]} alt="" className="sg-platform-icon" loading="lazy" />
+                    <span className="sg-site-card-label">{site.label}</span>
+                  </span>
+                  <span className="sg-site-arrow" aria-hidden="true">↗</span>
                 </div>
               ))}
             </div>
+          </div>
           </div>
         </div>
       )}
 
       {/* ================= TAB 2: 批量下载 ================= */}
       {tab === 'batch' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="sg-panel">
           <div className="sg-glass" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                <span className="sg-icon-box">
+                  <CloudDownloadOutlined />
+                </span>
+                <div style={{ minWidth: 0 }}>
+                  <div className="sg-tool-title">{t('批量链接池', 'Batch Link Pool')}</div>
+                  <div style={{ fontSize: 12, color: 'var(--sg-text-3)', marginTop: 2 }}>
+                    {t('一行一条链接，或直接粘贴整段分享文案自动提取', 'One URL per line, or paste raw share text to auto-extract')}
+                  </div>
+                </div>
+              </div>
+              <span className="sg-badge-accent vb-num">
+                {extractUrls(batchText).length} {t('条有效链接', 'URLs')}
+              </span>
+            </div>
             <Input.TextArea
+              allowClear
               rows={4}
+              className="sg-well-input"
               placeholder={t(
                 '请输入链接，按回车换行输入下一个链接，支持分享文案直接粘贴（自动提取全部 http/https 链接）',
                 'Paste multiple URLs (one per line or raw share text)...'
               )}
               value={batchText}
               onChange={(e) => setBatchText(e.target.value)}
+              style={{ background: 'var(--sg-well)', borderRadius: 12, padding: '10px 12px', fontSize: 13.5, lineHeight: 1.6 }}
             />
-            <Collapse
-              ghost
-              items={[
-                {
-                  key: 'opts',
-                  label: <span style={{ fontSize: 13, fontWeight: 500 }}>{t('下载选项', 'Download Options')}</span>,
-                  children: (
-                    <Space wrap size={18}>
-                      <span>
-                        {t('首选画质：', 'Quality: ')}
-                        <Select
-                          size="small"
-                          value={batchQualityPref}
-                          onChange={setBatchQualityPref}
-                          style={{ width: 140 }}
-                          options={[
-                            { value: 'best', label: '最高画质' },
-                            { value: '1080p', label: '优先 1080P' },
-                            { value: 'audio', label: '仅提取音频' }
-                          ]}
-                        />
-                      </span>
-                      <Checkbox checked={batchSaveCover} onChange={(e) => setBatchSaveCover(e.target.checked)}>
-                        {t('同步下载封面图', 'Save Cover')}
-                      </Checkbox>
-                      <Checkbox checked={batchSaveText} onChange={(e) => setBatchSaveText(e.target.checked)}>
-                        {t('同步保存文案 TXT', 'Save Copywriting')}
-                      </Checkbox>
-                    </Space>
-                  )
-                }
-              ]}
-            />
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div className="sg-well" style={{ padding: '2px 10px', borderRadius: 10 }}>
+              <Collapse
+                ghost
+                items={[
+                  {
+                    key: 'opts',
+                    label: <span style={{ fontSize: 13, fontWeight: 600 }}>{t('下载选项', 'Download Options')}</span>,
+                    children: (
+                      <Space wrap size={18}>
+                        <span>
+                          {t('首选画质：', 'Quality: ')}
+                          <Select
+                            size="small"
+                            value={batchQualityPref}
+                            onChange={setBatchQualityPref}
+                            style={{ width: 190 }}
+                            options={QUALITY_PREF_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+                          />
+                        </span>
+                        <Checkbox checked={batchSaveCover} onChange={(e) => setBatchSaveCover(e.target.checked)}>
+                          {t('同步下载封面图', 'Save Cover')}
+                        </Checkbox>
+                        <Checkbox checked={batchSaveText} onChange={(e) => setBatchSaveText(e.target.checked)}>
+                          {t('同步保存文案 TXT', 'Save Copywriting')}
+                        </Checkbox>
+                      </Space>
+                    )
+                  }
+                ]}
+              />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
               <span style={{ fontSize: 12, color: 'var(--sg-text-2)' }}>
                 {t(`已检测到 ${extractUrls(batchText).length} 条有效链接`, `${extractUrls(batchText).length} URLs detected`)}
               </span>
               <Space>
                 <Button onClick={() => setBatchText('')}>{t('清空输入', 'Clear')}</Button>
-                <button className="sg-primary-btn" disabled={batchRunning} onClick={() => void runBatchParse()}>
+                <button className="sg-primary-btn" style={{ height: 34, borderRadius: 10 }} disabled={batchRunning} onClick={() => void runBatchParse()}>
                   {batchRunning ? t('批量解析中…', 'Parsing...') : t('开始解析', 'Start Parse')}
                 </button>
               </Space>
@@ -1194,7 +1626,7 @@ export default function DownloaderSpace() {
           </div>
 
           {/* Dual-State Filter Bar */}
-          <div className="sg-glass" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div className="sg-glass sg-list-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 10 }}>
               <Space wrap>
                 {[
@@ -1279,14 +1711,16 @@ export default function DownloaderSpace() {
               </Space>
             </div>
 
+            <div className="sg-list-scroll">
             {filteredBatch.length === 0 ? (
-              <Empty description="暂无批量解析记录" />
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无批量解析记录" />
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {filteredBatch.map((it, idx) => (
                   <div
                     key={it.id}
-                    className="sg-glass-subtle"
+                    className="sg-well"
+                    data-vb-list-row="true"
                     style={{ padding: '10px 12px', display: 'flex', alignItems: 'center', gap: 10 }}
                   >
                     <Checkbox
@@ -1315,13 +1749,14 @@ export default function DownloaderSpace() {
                 ))}
               </div>
             )}
+            </div>
           </div>
         </div>
       )}
 
       {/* ================= TAB 3: 下载列表（资产库） ================= */}
       {tab === 'list' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div className="sg-panel">
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
             <div className="sg-subtabs">
               <button className={`sg-subtab ${listScope === 'active' ? 'active' : ''}`} onClick={() => { setListScope('active'); setListPage(1); }}>
@@ -1367,17 +1802,20 @@ export default function DownloaderSpace() {
             </Space>
           </div>
 
-          <div className="sg-glass" style={{ padding: 14 }}>
+          <div className="sg-glass sg-list-card" style={{ padding: 14 }}>
+            <div className="sg-list-scroll">
             {pagedRows.length === 0 ? (
-              <Empty description={t('当前分类暂无下载记录', 'No items in this view')} />
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('当前分类暂无下载记录', 'No items in this view')} />
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {pagedRows.map((row, idx) => (
                   <div
                     key={row.id}
-                    className="sg-glass-subtle"
+                    className="sg-well"
+                    data-vb-list-row="true"
                     style={{
                       padding: 12,
+                      borderRadius: 12,
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
@@ -1391,7 +1829,7 @@ export default function DownloaderSpace() {
                       </span>
                       <div
                         onClick={() => row.status === 'done' && setPreviewTask(row)}
-                        title={row.status === 'done' ? '点击弹窗预览播放' : undefined}
+                        title={row.status === 'done' ? '点击预览' : undefined}
                         style={{
                           width: 96,
                           height: 56,
@@ -1407,31 +1845,56 @@ export default function DownloaderSpace() {
                           position: 'relative'
                         }}
                       >
-                        {row.coverUrl ? (
+                        {previewKindOf(row) === 'image' && row.status === 'done' ? (
+                          <img src={vbMediaUrl(row.savePath)} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                        ) : row.coverUrl ? (
                           <img src={row.coverUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                         ) : (
                           <span className="vb-mono" style={{ fontSize: 11, color: 'var(--sg-accent)' }}>
                             {row.variantQuality}
                           </span>
                         )}
-                        {row.status === 'done' && (
-                          <PlayCircleOutlined
-                            style={{
-                              position: 'absolute',
-                              fontSize: 20,
-                              color: '#fff',
-                              textShadow: '0 2px 8px rgba(0,0,0,0.8)'
-                            }}
-                          />
-                        )}
+                        {row.status === 'done' &&
+                          (previewKindOf(row) === 'image' ? (
+                            <PictureOutlined
+                              style={{
+                                position: 'absolute',
+                                fontSize: 16,
+                                color: '#fff',
+                                padding: 4,
+                                borderRadius: 8,
+                                background: 'rgba(15, 23, 42, 0.45)',
+                                textShadow: '0 1px 4px rgba(0,0,0,0.6)'
+                              }}
+                            />
+                          ) : (
+                            <PlayCircleOutlined
+                              style={{
+                                position: 'absolute',
+                                fontSize: 20,
+                                color: '#fff',
+                                textShadow: '0 2px 8px rgba(0,0,0,0.8)'
+                              }}
+                            />
+                          ))}
                       </div>
 
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: 13.5, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <div
+                          onClick={() => row.status === 'done' && setPreviewTask(row)}
+                          style={{
+                            fontSize: 13.5,
+                            fontWeight: 600,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                            cursor: row.status === 'done' ? 'pointer' : 'default'
+                          }}
+                        >
                           {row.title}
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
-                          <Tag style={{ margin: 0 }}>{row.savePath.split('.').pop()?.toUpperCase() || 'MP4'}</Tag>
+                          <Tag style={{ margin: 0 }}>{(fileExtOf(row.savePath) || row.fileType || 'file').toUpperCase()}</Tag>
                           <span className="vb-mono" style={{ fontSize: 12, color: 'var(--sg-text-2)' }}>
                             {fmtBytes(row.totalBytes || row.downloadedBytes)}
                           </span>
@@ -1462,47 +1925,57 @@ export default function DownloaderSpace() {
 
                     {/* Right Actions + Cross-Module Handoff */}
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-                      {row.status === 'downloading' && (
-                        <Button size="small" icon={<PauseCircleOutlined />} onClick={() => void window.videobox.pause(row.id)}>
-                          暂停
+                      {(row.status === 'downloading' || row.status === 'pending') && (
+                        <Button
+                          size="small"
+                          icon={<PauseCircleOutlined />}
+                          onClick={() => void window.videobox.pause(row.id).then(() => refreshDownloads())}
+                        >
+                          {t('暂停', 'Pause')}
                         </Button>
                       )}
                       {row.status === 'paused' && (
                         <Button size="small" icon={<PlayCircleOutlined />} onClick={() => void window.videobox.resume(row.id)}>
-                          继续
+                          {t('继续', 'Resume')}
                         </Button>
                       )}
                       {row.status === 'done' && (
                         <>
-                          <Tooltip title="一键 AI 总结">
-                            <Button
-                              size="small"
-                              icon={<RobotOutlined />}
-                              onClick={() =>
-                                dispatchHandoff({ target: 'summary', subTab: 'create', filePath: row.savePath, title: row.title })
-                              }
-                            >
-                              AI总结
-                            </Button>
-                          </Tooltip>
-                          <Tooltip title="打开字幕编辑器">
-                            <Button
-                              size="small"
-                              icon={<SubnodeOutlined />}
-                              onClick={() =>
-                                dispatchHandoff({ target: 'subtitle', filePath: row.savePath, title: row.title })
-                              }
-                            />
-                          </Tooltip>
-                          <Tooltip title="送入批处理工作台">
-                            <Button
-                              size="small"
-                              icon={<ScissorOutlined />}
-                              onClick={() =>
-                                dispatchHandoff({ target: 'avtools', subTab: 'workbench', filePath: row.savePath, title: row.title })
-                              }
-                            />
-                          </Tooltip>
+                          {previewKindOf(row) !== 'image' && (
+                            <Tooltip title="一键 AI 总结">
+                              <Button
+                                size="small"
+                                icon={<RobotOutlined />}
+                                onClick={() =>
+                                  dispatchHandoff({ target: 'summary', subTab: 'create', filePath: row.savePath, title: row.title })
+                                }
+                              >
+                                AI总结
+                              </Button>
+                            </Tooltip>
+                          )}
+                          {(previewKindOf(row) === 'video' || previewKindOf(row) === 'audio') && (
+                            <>
+                              <Tooltip title="打开字幕编辑器">
+                                <Button
+                                  size="small"
+                                  icon={<SubnodeOutlined />}
+                                  onClick={() =>
+                                    dispatchHandoff({ target: 'subtitle', filePath: row.savePath, title: row.title })
+                                  }
+                                />
+                              </Tooltip>
+                              <Tooltip title="送入批处理工作台">
+                                <Button
+                                  size="small"
+                                  icon={<ScissorOutlined />}
+                                  onClick={() =>
+                                    dispatchHandoff({ target: 'avtools', subTab: 'workbench', filePath: row.savePath, title: row.title })
+                                  }
+                                />
+                              </Tooltip>
+                            </>
+                          )}
                           <Tooltip title="所在目录">
                             <Button size="small" icon={<FolderOpenOutlined />} onClick={() => void window.videobox.showInFolder(row.savePath)} />
                           </Tooltip>
@@ -1545,9 +2018,10 @@ export default function DownloaderSpace() {
                 ))}
               </div>
             )}
+            </div>
 
             {filteredListRows.length > pageSize && (
-              <div style={{ marginTop: 14, display: 'flex', justifyContent: 'flex-end' }}>
+              <div className="sg-list-foot">
                 <Pagination
                   current={listPage}
                   pageSize={pageSize}
@@ -1563,28 +2037,41 @@ export default function DownloaderSpace() {
 
       {/* ================= TAB 4: 内置嗅探浏览器与流管理 ================= */}
       {tab === 'browser' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="sg-panel">
           <div className="sg-glass" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ fontWeight: 650, fontSize: 15 }}>
-              {t('内置独立抓取浏览器（合法合规解决登录态、M3U8/MP4 嗅探与博主主页采集）', 'Built-in Capture & Sniffing Browser')}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span className="sg-icon-box">
+                <CompassOutlined />
+              </span>
+              <div>
+                <div className="sg-tool-title">
+                  {t('内置独立抓取浏览器', 'Built-in Capture & Sniffing Browser')}
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--sg-text-3)', marginTop: 2 }}>
+                  {t('合法合规解决登录态、M3U8/MP4 嗅探与博主主页采集', 'Cookie sync, M3U8/MP4 stream sniffing & creator page capture')}
+                </div>
+              </div>
             </div>
-            <div style={{ display: 'flex', gap: 10 }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
               <Input
+                allowClear
                 size="large"
                 value={browserUrl}
                 onChange={(e) => setBrowserUrl(e.target.value)}
                 placeholder="https://www.douyin.com/ 或任意目标站点"
                 onPressEnter={() => void window.videobox.openCaptureBrowser(browserUrl)}
+                style={{ flex: 1, minWidth: 260, height: 44 }}
               />
               <button
                 className="sg-primary-btn"
+                style={{ height: 44, padding: '0 20px', borderRadius: 11 }}
                 onClick={async () => {
                   const res = await window.videobox.openCaptureBrowser(browserUrl);
                   if (!res.ok) message.error(res.error || '打开失败');
                   else message.success('已打开内置浏览器');
                 }}
               >
-                <CompassOutlined /> 打开/跳转
+                <CompassOutlined /> {t('打开 / 跳转', 'Open')}
               </button>
             </div>
             <Space wrap>
@@ -1595,7 +2082,7 @@ export default function DownloaderSpace() {
                   message.success(`已同步 ${r.syncedDomains} 个域名的登录态 Cookie 到 VideoBox`);
                 }}
               >
-                一键同步当前浏览器 Cookie
+                {t('一键同步当前浏览器 Cookie', 'Sync browser cookies')}
               </Button>
               <Button
                 type="primary"
@@ -1609,16 +2096,18 @@ export default function DownloaderSpace() {
                   }
                 }}
               >
-                采集当前页全部作品链接（博主主页/搜索页）
+                {t('采集当前页全部作品链接（博主主页/搜索页）', 'Capture all creator links on page')}
               </Button>
             </Space>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 14 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 12, flex: '1 1 0', minHeight: 0 }}>
             {/* Captured Creator Links */}
-            <div className="sg-glass" style={{ padding: 16 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                <span style={{ fontWeight: 650 }}>页面采集到的作品 ({capturedItems.length})</span>
+            <div className="sg-glass sg-list-card" style={{ padding: 16 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+                <span style={{ fontWeight: 650, fontSize: 13.5 }}>
+                  {t('页面采集到的作品', 'Captured Works')} <span className="vb-num" style={{ color: 'var(--sg-text-3)' }}>({capturedItems.length})</span>
+                </span>
                 {capturedItems.length > 0 && (
                   <Space>
                     <Button
@@ -1650,13 +2139,13 @@ export default function DownloaderSpace() {
                 )}
               </div>
               {capturedItems.length === 0 ? (
-                <Empty description="打开抖音/小红书/B站主页后点击上方「采集当前页」" />
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="打开抖音/小红书/B站主页后点击上方「采集当前页」" />
               ) : (
-                <div style={{ maxHeight: 300, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div className="sg-list-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   {capturedItems.map((it) => (
-                    <div key={it.url} className="sg-glass-subtle" style={{ padding: '8px 10px', fontSize: 12.5 }}>
-                      <div style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.title}</div>
-                      <div className="vb-mono" style={{ fontSize: 11, color: 'var(--sg-text-3)' }}>{it.url}</div>
+                    <div key={it.url} className="sg-well" data-vb-list-row="true" style={{ padding: '8px 10px', borderRadius: 9, fontSize: 12.5 }}>
+                      <div style={{ fontWeight: 550, color: 'var(--sg-text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{it.title}</div>
+                      <div className="vb-mono" style={{ fontSize: 11, color: 'var(--sg-text-3)', marginTop: 2 }}>{it.url}</div>
                     </div>
                   ))}
                 </div>
@@ -1664,22 +2153,25 @@ export default function DownloaderSpace() {
             </div>
 
             {/* Sniffed Streams */}
-            <div className="sg-glass" style={{ padding: 16 }}>
+            <div className="sg-glass sg-list-card" style={{ padding: 16 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                <span style={{ fontWeight: 650 }}>实时嗅探流媒体 ({sniffed.length})</span>
+                <span style={{ fontWeight: 650, fontSize: 13.5 }}>
+                  {t('实时嗅探流媒体', 'Sniffed Streams')} <span className="vb-num" style={{ color: 'var(--sg-text-3)' }}>({sniffed.length})</span>
+                </span>
                 <Button size="small" onClick={() => void window.videobox.sniffedList().then(setSniffed)}>
                   刷新
                 </Button>
               </div>
               {sniffed.length === 0 ? (
-                <Empty description="播放内置浏览器或 Chrome 扩展中的视频后，M3U8/MP4 媒体流会自动出现在这里" />
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="播放内置浏览器或 Chrome 扩展中的视频后，M3U8/MP4 媒体流会自动出现在这里" />
               ) : (
-                <div style={{ maxHeight: 300, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div className="sg-list-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   {[...sniffed].reverse().map((s, i) => (
                     <div
                       key={`${s.url}-${i}`}
-                      className="sg-glass-subtle"
-                      style={{ padding: '8px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}
+                      className="sg-well"
+                      data-vb-list-row="true"
+                      style={{ padding: '8px 10px', borderRadius: 9, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}
                     >
                       <div style={{ minWidth: 0, flex: 1 }}>
                         <div className="vb-mono" style={{ fontSize: 11.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -1718,21 +2210,53 @@ export default function DownloaderSpace() {
         width={760}
         centered
       >
-        {previewTask && (
+        {previewTask && (() => {
+          const kind = previewKindOf(previewTask);
+          return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {previewTask.fileType === 'image' || previewTask.fileType === 'cover' ? (
-              <img
+            {previewError ? (
+              <div className="sg-well" style={{ padding: 24, textAlign: 'center', fontSize: 12.5, color: 'var(--sg-text-2)' }}>
+                {previewError}
+              </div>
+            ) : kind === 'image' ? (
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'center',
+                  background: 'var(--sg-well)',
+                  borderRadius: 12,
+                  padding: 8,
+                  border: '1px solid var(--sg-border-soft)'
+                }}
+              >
+                <img
+                  src={vbMediaUrl(previewTask.savePath)}
+                  alt={previewTask.title}
+                  data-testid="preview-image"
+                  onError={() => setPreviewError('图片加载失败：文件可能已被移动或删除')}
+                  style={{ maxHeight: 460, maxWidth: '100%', objectFit: 'contain', borderRadius: 10, display: 'block' }}
+                />
+              </div>
+            ) : kind === 'audio' ? (
+              <audio
+                controls
+                autoPlay
+                data-testid="preview-audio"
                 src={vbMediaUrl(previewTask.savePath)}
-                alt=""
-                style={{ maxHeight: 460, width: '100%', objectFit: 'contain', borderRadius: 12 }}
+                onError={() => setPreviewError('音频播放失败：文件可能已被移动或删除')}
+                style={{ width: '100%' }}
               />
-            ) : previewTask.fileType === 'audio' ? (
-              <audio controls src={vbMediaUrl(previewTask.savePath)} style={{ width: '100%' }} />
+            ) : kind === 'text' || kind === 'subtitle' ? (
+              <pre className="sg-text-preview" data-testid="text-preview">
+                {previewText || '正在读取…'}
+              </pre>
             ) : (
               <video
                 controls
                 autoPlay
+                data-testid="preview-video"
                 src={vbMediaUrl(previewTask.savePath)}
+                onError={() => setPreviewError('视频播放失败：文件可能已被移动或删除')}
                 style={{ width: '100%', maxHeight: 440, borderRadius: 12, background: '#000' }}
               />
             )}
@@ -1744,6 +2268,7 @@ export default function DownloaderSpace() {
                 <Button size="small" onClick={() => void window.videobox.showInFolder(previewTask.savePath)}>
                   打开目录
                 </Button>
+                {kind !== 'image' && (
                 <Button
                   size="small"
                   type="primary"
@@ -1755,10 +2280,12 @@ export default function DownloaderSpace() {
                 >
                   送入 AI 总结
                 </Button>
+                )}
               </Space>
             </div>
           </div>
-        )}
+          );
+        })()}
       </Modal>
     </div>
   );

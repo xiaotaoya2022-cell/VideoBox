@@ -70,6 +70,33 @@ export default function SummarySpace() {
   const [asking, setAsking] = useState(false);
   const [regenLoading, setRegenLoading] = useState(false);
   const [capturedFrames, setCapturedFrames] = useState<Array<{ sec: number; path: string }>>([]);
+  const [streaming, setStreaming] = useState<{
+    streamId: string;
+    target: 'create' | 'regenerate' | 'ask';
+    text: string;
+  } | null>(null);
+
+  const makeStreamId = (): string =>
+    `vb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+  useEffect(() => {
+    const off = window.videobox.onAiStreamEvent((ev) => {
+      if (!ev || !ev.streamId) return;
+      setStreaming((prev) => {
+        if (!prev || prev.streamId !== ev.streamId) return prev;
+        if (ev.type === 'start') return { ...prev, text: '' };
+        if (ev.type === 'delta' && ev.text) return { ...prev, text: prev.text + ev.text };
+        if (ev.type === 'error' && ev.error) message.error(ev.error);
+        return prev;
+      });
+    });
+    return off;
+  }, [message]);
+
+  const stopGenerating = () => {
+    if (!streaming) return;
+    window.videobox.abortAiStream(streaming.streamId);
+  };
 
   const loadData = async () => {
     try {
@@ -104,10 +131,20 @@ export default function SummarySpace() {
         }
       });
     } else if (handoff.filePath) {
-      setSourceType('file');
-      setSelectedFile(handoff.filePath);
       setCustomTitle(handoff.title || '');
       setTab('create');
+      // 文本类文件（如抖音长文章 .md/.txt）不能按本地音视频文件送去转写：直接读正文走「直接粘贴文本」模式
+      const isTextFile = /\.(md|markdown|txt|json)$/i.test(handoff.filePath);
+      if (isTextFile) {
+        void window.videobox.readTextFile(handoff.filePath).then((r) => {
+          setSourceType('text');
+          setUrlOrText(r.content ?? '');
+          setSelectedFile('');
+        });
+      } else {
+        setSourceType('file');
+        setSelectedFile(handoff.filePath);
+      }
     } else if (handoff.url) {
       const isUrl = /^https?:\/\//i.test(handoff.url.trim());
       setSourceType(isUrl ? 'url' : 'text');
@@ -129,16 +166,23 @@ export default function SummarySpace() {
         }
         let last: SummaryRecordRow | null = null;
         for (const u of urls) {
-          last = await window.videobox.createSummary({
-            sourceType: 'url',
-            sourceRef: u,
-            title: urls.length === 1 ? customTitle : undefined,
-            promptId,
-            onlySubtitle,
-            asrProvider,
-            downloadVideo,
-            downloadQuality
-          });
+          const sid = onlySubtitle ? undefined : makeStreamId();
+          if (sid) setStreaming({ streamId: sid, target: 'create', text: '' });
+          try {
+            last = await window.videobox.createSummary({
+              sourceType: 'url',
+              sourceRef: u,
+              title: urls.length === 1 ? customTitle : undefined,
+              promptId,
+              onlySubtitle,
+              asrProvider,
+              downloadVideo,
+              downloadQuality,
+              streamId: sid
+            });
+          } finally {
+            if (sid) setStreaming(null);
+          }
         }
         await loadData();
         if (last) {
@@ -152,14 +196,22 @@ export default function SummarySpace() {
           message.warning('请先选择本地音视频文件');
           return;
         }
-        const rec = await window.videobox.createSummary({
-          sourceType: 'file',
-          sourceRef: selectedFile,
-          title: customTitle || undefined,
-          promptId,
-          onlySubtitle,
-          asrProvider
-        });
+        const sid = onlySubtitle ? undefined : makeStreamId();
+        if (sid) setStreaming({ streamId: sid, target: 'create', text: '' });
+        let rec: SummaryRecordRow;
+        try {
+          rec = await window.videobox.createSummary({
+            sourceType: 'file',
+            sourceRef: selectedFile,
+            title: customTitle || undefined,
+            promptId,
+            onlySubtitle,
+            asrProvider,
+            streamId: sid
+          });
+        } finally {
+          if (sid) setStreaming(null);
+        }
         await loadData();
         setActiveRec(rec);
         setTab('detail');
@@ -168,13 +220,21 @@ export default function SummarySpace() {
           message.warning('请粘贴需要总结的文本或字幕内容');
           return;
         }
-        const rec = await window.videobox.createSummary({
-          sourceType: 'text',
-          sourceRef: urlOrText.trim(),
-          title: customTitle || undefined,
-          promptId,
-          onlySubtitle
-        });
+        const sid = onlySubtitle ? undefined : makeStreamId();
+        if (sid) setStreaming({ streamId: sid, target: 'create', text: '' });
+        let rec: SummaryRecordRow;
+        try {
+          rec = await window.videobox.createSummary({
+            sourceType: 'text',
+            sourceRef: urlOrText.trim(),
+            title: customTitle || undefined,
+            promptId,
+            onlySubtitle,
+            streamId: sid
+          });
+        } finally {
+          if (sid) setStreaming(null);
+        }
         await loadData();
         setActiveRec(rec);
         setTab('detail');
@@ -217,15 +277,20 @@ export default function SummarySpace() {
   const handleRegenerate = async (nextPromptId: string) => {
     if (!activeRec) return;
     setRegenLoading(true);
+    const sid = makeStreamId();
+    setStreaming({ streamId: sid, target: 'regenerate', text: '' });
     try {
-      const res = await window.videobox.regenerateSummary(activeRec.id, nextPromptId);
-      if ('error' in res && res.error) message.error(res.error);
-      else if ('id' in res) {
+      const res = await window.videobox.regenerateSummary(activeRec.id, nextPromptId, sid);
+      if ('error' in res && res.error) {
+        if (res.error.includes('已停止生成')) message.info('已停止生成，保留当前总结');
+        else message.error(res.error);
+      } else if ('id' in res) {
         setActiveRec(res);
         await loadData();
         message.success('已按新提示词重新生成总结');
       }
     } finally {
+      setStreaming(null);
       setRegenLoading(false);
     }
   };
@@ -233,15 +298,20 @@ export default function SummarySpace() {
   const handleAsk = async () => {
     if (!activeRec || !question.trim()) return;
     setAsking(true);
+    const sid = makeStreamId();
+    setStreaming({ streamId: sid, target: 'ask', text: '' });
     try {
-      const res = await window.videobox.askSummary(activeRec.id, question.trim());
-      if ('error' in res && res.error) message.error(res.error);
-      else if ('id' in res) {
+      const res = await window.videobox.askSummary(activeRec.id, question.trim(), sid);
+      if ('error' in res && res.error) {
+        if (res.error.includes('已停止生成')) message.info('已停止生成');
+        else message.error(res.error);
+      } else if ('id' in res) {
         setActiveRec(res);
         setQuestion('');
         await loadData();
       }
     } finally {
+      setStreaming(null);
       setAsking(false);
     }
   };
@@ -312,15 +382,15 @@ export default function SummarySpace() {
 
       {/* ================= TAB 1: 创建总结 ================= */}
       {tab === 'create' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-          <div className={`sg-beam-wrap ${submitting ? 'active' : ''}`}>
+        <div className="sg-panel sg-panel--scroll">
+          <div className={`sg-beam-wrap sg-hero-input ${submitting ? 'active' : ''}`}>
             <div
               className="sg-beam-inner"
               style={{
-                padding: 20,
+                padding: 16,
                 display: 'grid',
                 gridTemplateColumns: 'repeat(12, minmax(0, 1fr))',
-                gap: 18
+                gap: 14
               }}
             >
               {/* Left Source Input */}
@@ -341,13 +411,16 @@ export default function SummarySpace() {
                 </div>
 
                 <Input
+                  allowClear
+                  className="sg-well-input"
                   placeholder="可选：自定义标题（留空则自动识别）"
                   value={customTitle}
                   onChange={(e) => setCustomTitle(e.target.value)}
+                  style={{ background: 'var(--sg-well)', height: 38 }}
                 />
 
                 {sourceType === 'file' ? (
-                  <div className="sg-glass-subtle" style={{ padding: 22, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+                  <div className="sg-well" style={{ padding: 22, borderRadius: 12, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
                     <Button
                       icon={<UploadOutlined />}
                       onClick={async () => {
@@ -367,7 +440,9 @@ export default function SummarySpace() {
                   </div>
                 ) : (
                   <Input.TextArea
+                    allowClear
                     rows={6}
+                    className="sg-well-input"
                     data-testid="summary-source-input"
                     placeholder={
                       sourceType === 'url'
@@ -376,6 +451,7 @@ export default function SummarySpace() {
                     }
                     value={urlOrText}
                     onChange={(e) => setUrlOrText(e.target.value)}
+                    style={{ background: 'var(--sg-well)', borderRadius: 12, padding: '10px 12px', fontSize: 13.5, lineHeight: 1.6 }}
                   />
                 )}
 
@@ -386,8 +462,8 @@ export default function SummarySpace() {
 
               {/* Right Configuration */}
               <div
-                className="sg-glass-subtle"
-                style={{ gridColumn: 'span 5', padding: 16, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 14 }}
+                className="sg-well"
+                style={{ gridColumn: 'span 5', padding: 14, borderRadius: 12, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 14 }}
               >
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   <div style={{ fontWeight: 650, fontSize: 14 }}>转录与总结设置</div>
@@ -416,7 +492,7 @@ export default function SummarySpace() {
                     />
                   </div>
                   {sourceType === 'url' && (
-                    <div className="sg-well" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <div className="sg-well" style={{ padding: 12, borderRadius: 10, display: 'flex', flexDirection: 'column', gap: 10, background: 'var(--sg-surface)' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <div>
                           <div style={{ fontSize: 13, fontWeight: 500 }}>同步下载视频到本地</div>
@@ -462,6 +538,18 @@ export default function SummarySpace() {
                     <RobotOutlined /> {submitting ? '生成中…' : '立即总结'}
                   </button>
                 </div>
+                {streaming?.target === 'create' && (
+                  <div className="sg-well" data-testid="summary-stream-preview" style={{ padding: 14, borderRadius: 12, marginTop: 12 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                      <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--sg-accent)' }}>AI 正在流式生成总结…</span>
+                      <Button size="small" danger data-testid="summary-stop-create" onClick={stopGenerating}>停止生成</Button>
+                    </div>
+                    <div style={{ fontSize: 13, lineHeight: 1.7, whiteSpace: 'pre-wrap', maxHeight: 220, overflowY: 'auto' }}>
+                      {streaming.text ? renderWithTimestamps(streaming.text) : '正在获取字幕 / 转写文本，随后开始逐字输出…'}
+                      <span className="vb-stream-cursor">▍</span>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -475,15 +563,15 @@ export default function SummarySpace() {
               </span>
             </div>
             {summaries.length === 0 ? (
-              <Empty description="提交后可在此查看进度，完成后点击即可进入联动阅读器与 AI 对话" />
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="提交后可在此查看进度，完成后点击即可进入联动阅读器与 AI 对话" />
             ) : (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12 }}>
                 {summaries.slice(0, 6).map((s) => (
                   <div
                     key={s.id}
-                    className="sg-glass-subtle"
+                    className="sg-well sg-card-hover"
                     onClick={() => openDetail(s)}
-                    style={{ padding: 14, cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 6 }}
+                    style={{ padding: 14, borderRadius: 12, display: 'flex', flexDirection: 'column', gap: 6 }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                       <span style={{ fontWeight: 600, fontSize: 13.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -507,13 +595,14 @@ export default function SummarySpace() {
 
       {/* ================= TAB 2: 我的列表 ================= */}
       {tab === 'list' && (
-        <div className="sg-glass" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div className="sg-glass sg-list-card" style={{ padding: 18 }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
             <button className="sg-primary-btn" onClick={() => setTab('create')}>
               <PlusOutlined /> 新建总结任务
             </button>
             <Space wrap>
               <Input
+                allowClear
                 prefix={<SearchOutlined />}
                 placeholder="搜索标题或总结内容"
                 value={searchQ}
@@ -535,15 +624,16 @@ export default function SummarySpace() {
             </Space>
           </div>
 
+          <div className="sg-list-scroll">
           {filteredList.length === 0 ? (
-            <Empty description="还没有任何总结记录" />
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有任何总结记录" />
           ) : viewMode === 'grid' ? (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: 12 }}>
               {filteredList.map((s) => (
                 <div
                   key={s.id}
-                  className="sg-glass-subtle"
-                  style={{ padding: 14, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 10 }}
+                  className="sg-well"
+                  style={{ padding: 14, borderRadius: 12, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 10 }}
                 >
                   <div onClick={() => openDetail(s)} style={{ cursor: 'pointer' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
@@ -579,8 +669,9 @@ export default function SummarySpace() {
               {filteredList.map((s) => (
                 <div
                   key={s.id}
-                  className="sg-glass-subtle"
-                  style={{ padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}
+                  className="sg-well"
+                  data-vb-list-row="true"
+                  style={{ padding: '10px 14px', borderRadius: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}
                 >
                   <div onClick={() => openDetail(s)} style={{ cursor: 'pointer', flex: 1, minWidth: 0 }}>
                     <div style={{ fontWeight: 600 }}>{s.title}</div>
@@ -605,12 +696,13 @@ export default function SummarySpace() {
               ))}
             </div>
           )}
+          </div>
         </div>
       )}
 
       {/* ================= TAB 3: 沉浸式联动阅读器 ================= */}
       {tab === 'detail' && activeRec && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div className="sg-panel">
           <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
             <Space>
               <Button icon={<ArrowLeftOutlined />} onClick={() => setTab('list')}>返回列表</Button>
@@ -627,6 +719,9 @@ export default function SummarySpace() {
                 loading={regenLoading}
                 options={prompts.map((p) => ({ value: p.id, label: p.name }))}
               />
+              {streaming?.target === 'regenerate' && (
+                <Button size="small" danger data-testid="summary-stop-regenerate" onClick={stopGenerating}>停止生成</Button>
+              )}
               <Button
                 size="small"
                 icon={<DownloadOutlined />}
@@ -640,9 +735,9 @@ export default function SummarySpace() {
             </Space>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(12, minmax(0, 1fr))', gap: 16 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(12, minmax(0, 1fr))', gap: 16, flex: '1 1 0', minHeight: 0 }}>
             {/* Left: Video Player + Frame Capture + Clickable Transcript */}
-            <div className="sg-glass" style={{ gridColumn: 'span 5', padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="sg-glass sg-list-card" style={{ gridColumn: 'span 5', padding: 16, gap: 12 }}>
               {activeRec.videoPath ? (
                 <div>
                   <video
@@ -659,7 +754,7 @@ export default function SummarySpace() {
                   </div>
                 </div>
               ) : (
-                <div className="sg-glass-subtle" style={{ padding: 12, fontSize: 12, color: 'var(--sg-text-2)' }}>
+                <div className="sg-well" style={{ padding: 12, fontSize: 12, color: 'var(--sg-text-2)' }}>
                   <FileTextOutlined /> 纯文本/无本地视频模式（创建时开启「同步下载视频」可启用联动播放与截帧）
                 </div>
               )}
@@ -667,7 +762,7 @@ export default function SummarySpace() {
               {capturedFrames.length > 0 && (
                 <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 4 }}>
                   {capturedFrames.map((f, idx) => (
-                    <div key={idx} className="sg-glass-subtle" style={{ padding: 4, flex: 'none' }}>
+                    <div key={idx} className="sg-well" data-vb-list-row="true" style={{ padding: 4, flex: 'none' }}>
                       <img src={vbMediaUrl(f.path)} alt="" style={{ width: 92, height: 54, objectFit: 'cover', borderRadius: 6 }} />
                       <div className="vb-mono" style={{ fontSize: 10.5, textAlign: 'center', marginTop: 2 }}>{fmtMmSs(f.sec)}</div>
                     </div>
@@ -676,12 +771,13 @@ export default function SummarySpace() {
               )}
 
               <div style={{ fontWeight: 600, fontSize: 13 }}>逐字稿（{activeRec.transcript.length || 1} 段）</div>
-              <div style={{ maxHeight: 360, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div className="sg-list-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {activeRec.transcript.length > 0 ? (
                   activeRec.transcript.map((seg, i) => (
                     <div
                       key={i}
-                      className="sg-glass-subtle"
+                      className="sg-well"
+                      data-vb-list-row="true"
                       onClick={() => seekTo(seg.start)}
                       style={{ padding: '8px 10px', cursor: 'pointer', fontSize: 12.5, lineHeight: 1.55 }}
                     >
@@ -692,7 +788,7 @@ export default function SummarySpace() {
                     </div>
                   ))
                 ) : (
-                  <div className="sg-glass-subtle" style={{ padding: 12, fontSize: 12.5, whiteSpace: 'pre-wrap', lineHeight: 1.65 }}>
+                  <div className="sg-well" style={{ padding: 12, fontSize: 12.5, whiteSpace: 'pre-wrap', lineHeight: 1.65 }}>
                     {activeRec.rawText || '暂无逐字稿'}
                   </div>
                 )}
@@ -700,8 +796,8 @@ export default function SummarySpace() {
             </div>
 
             {/* Right: AI Summary + Grounded Multi-turn Q&A */}
-            <div className="sg-glass" style={{ gridColumn: 'span 7', padding: 18, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 14 }}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 14, maxHeight: 540, overflowY: 'auto' }}>
+            <div className="sg-glass sg-list-card" style={{ gridColumn: 'span 7', padding: 18, justifyContent: 'space-between', gap: 14 }}>
+              <div className="sg-list-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                 <div>
                   <div style={{ fontWeight: 650, fontSize: 14, marginBottom: 8, display: 'flex', alignItems: 'center', gap: 8 }}>
                     <RobotOutlined style={{ color: 'var(--sg-ai)' }} />
@@ -711,11 +807,20 @@ export default function SummarySpace() {
                     <div style={{ color: 'var(--sg-err)', fontSize: 12.5, marginBottom: 8 }}>{activeRec.error}</div>
                   )}
                   <div
-                    className="sg-glass-subtle"
+                    className="sg-well"
                     data-testid="summary-markdown-body"
                     style={{ padding: 14, fontSize: 13.5, lineHeight: 1.75, whiteSpace: 'pre-wrap' }}
                   >
-                    {activeRec.summaryMd ? renderWithTimestamps(activeRec.summaryMd) : '暂无总结，可点击上方选择提示词生成'}
+                    {streaming?.target === 'regenerate' ? (
+                      <>
+                        {streaming.text ? renderWithTimestamps(streaming.text) : '正在生成…'}
+                        <span className="vb-stream-cursor">▍</span>
+                      </>
+                    ) : activeRec.summaryMd ? (
+                      renderWithTimestamps(activeRec.summaryMd)
+                    ) : (
+                      '暂无总结，可点击上方选择提示词生成'
+                    )}
                   </div>
                 </div>
 
@@ -747,11 +852,31 @@ export default function SummarySpace() {
                       ))}
                     </div>
                   )}
+                  {streaming?.target === 'ask' && (
+                    <div
+                      style={{
+                        alignSelf: 'flex-start',
+                        maxWidth: '88%',
+                        padding: '10px 14px',
+                        borderRadius: 14,
+                        background: 'var(--sg-glass-subtle)',
+                        border: '1px solid var(--sg-border-soft)',
+                        fontSize: 13,
+                        lineHeight: 1.65,
+                        whiteSpace: 'pre-wrap',
+                        marginTop: 8
+                      }}
+                    >
+                      {streaming.text ? renderWithTimestamps(streaming.text) : '正在思考…'}
+                      <span className="vb-stream-cursor">▍</span>
+                    </div>
+                  )}
                 </div>
               </div>
 
               <div style={{ display: 'flex', gap: 8, paddingTop: 10, borderTop: '1px solid var(--sg-border-soft)' }}>
                 <Input
+                  allowClear
                   placeholder="针对该视频内容继续追问…"
                   value={question}
                   onChange={(e) => setQuestion(e.target.value)}
@@ -760,6 +885,9 @@ export default function SummarySpace() {
                 <button className="sg-primary-btn" disabled={asking} onClick={() => void handleAsk()}>
                   <SendOutlined /> {asking ? '思考中' : '发送'}
                 </button>
+                {asking && (
+                  <Button danger data-testid="summary-stop-ask" onClick={stopGenerating}>停止</Button>
+                )}
               </div>
             </div>
           </div>

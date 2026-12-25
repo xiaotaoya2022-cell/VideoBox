@@ -8,6 +8,9 @@
 import { requestValidated } from '../net/http';
 import { isBlockedIp } from '../net/ssrf';
 import type { ParseResult, Variant } from '../../shared/types';
+import { fetchDouyinWebVariants } from './douyinWebDetail';
+import { sanitizeSegment } from '../services/naming';
+import { douyinArticleParse } from './douyinArticle';
 
 export const MOBILE_UA =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
@@ -21,6 +24,8 @@ interface UrlHolder {
 
 interface RouterItem {
   aweme_id?: string;
+  /** 2 = 图文笔记；4/0 = 视频；其余为抖音扩展类型 */
+  aweme_type?: number;
   desc?: string;
   create_time?: number;
   author?: { nickname?: string };
@@ -32,7 +37,7 @@ interface RouterItem {
     cover?: UrlHolder;
     origin_cover?: UrlHolder;
   };
-  images?: Array<{ url_list?: string[] }>;
+  images?: Array<{ url_list?: string[]; width?: number; height?: number }>;
   music?: { play_url?: UrlHolder };
 }
 
@@ -61,25 +66,42 @@ function pickFirstUrl(list?: string[]): string | undefined {
 
 /** 从 play_addr.uri 或 url_list 的 video_id 参数提取抖音 videoId，用于构造多清晰度无水印直链 */
 export function extractDouyinVideoId(playAddr?: UrlHolder): string | undefined {
-  const rawUri = playAddr?.uri?.trim();
-  if (rawUri && /^[A-Za-z0-9_-]{8,}$/.test(rawUri)) {
-    return rawUri;
-  }
+  // 只接受真正的 videoId（字母数字/下划线/连字符）；图文笔记的 play_addr 里塞的是对象存储 URL，不能当 videoId 用
+  const validId = (s?: string): string | undefined => {
+    const v = (s || '').trim();
+    return v && /^[A-Za-z0-9_-]{3,}$/.test(v) ? v : undefined;
+  };
+  const rawUri = validId(playAddr?.uri);
+  if (rawUri) return rawUri;
   if (Array.isArray(playAddr?.url_list)) {
     for (const u of playAddr.url_list) {
       if (!u) continue;
       const m = u.match(/[?&]video_id=([^&]+)/i);
       if (m?.[1]) {
         try {
-          const decoded = decodeURIComponent(m[1]).trim();
+          const decoded = validId(decodeURIComponent(m[1]));
           if (decoded) return decoded;
         } catch {
-          if (m[1].trim()) return m[1].trim();
+          if (validId(m[1])) return validId(m[1]);
         }
       }
     }
   }
   return undefined;
+}
+
+/** 根据图片 URL 后缀推断真实扩展名（抖音图集直链通常是 .webp / .jpeg，写错后缀会导致打不开） */
+export function imageExtFromUrl(raw: string): string {
+  try {
+    const m = new URL(raw).pathname.match(/\.(jpe?g|png|webp|gif|heic|avif)$/i);
+    if (m) {
+      const e = m[1].toLowerCase();
+      return e === 'jpeg' ? 'jpg' : e;
+    }
+  } catch {
+    // ignore malformed url
+  }
+  return 'jpg';
 }
 
 const DOUYIN_RATIOS: Array<{ quality: string; ratio: string }> = [
@@ -134,58 +156,73 @@ export function parseDouyinRouterHtml(html: string, canonicalUrl: string): Parse
 
   const variants: Variant[] = [];
   const mobileHeaders: Record<string, string> = { 'User-Agent': MOBILE_UA };
+  const hasImages = Array.isArray(item.images) && item.images.length > 0;
+  // 图文笔记（aweme_type=2 或视频时长为 0）：只有图片 + 原声，没有可下载的视频轨
+  const isImageNote = hasImages && (item.aweme_type === 2 || !(item.video?.duration && item.video.duration > 0));
+  // 图文笔记的图片/原声统一归入「平台目录/作品名」子文件夹，多个图文作品不会混在一个目录里
+  const noteTitle = (item.desc || '').trim();
+  const noteFolder = isImageNote
+    ? noteTitle
+      ? sanitizeSegment(noteTitle, 60)
+      : `douyin_${item.aweme_id || 'note'}`
+    : undefined;
 
   // 图文笔记（多张无水印图片）
-  if (Array.isArray(item.images) && item.images.length > 0) {
-    item.images.forEach((img, idx) => {
+  if (hasImages) {
+    item.images!.forEach((img, idx) => {
       const imgUrl = pickFirstUrl(img?.url_list);
       if (imgUrl) {
         variants.push({
           quality: `image${idx + 1}`,
           url: imgUrl,
-          ext: 'jpg',
+          ext: imageExtFromUrl(imgUrl),
           engine: 'direct',
-          headers: mobileHeaders
+          headers: mobileHeaders,
+          width: typeof img?.width === 'number' && img.width > 0 ? img.width : undefined,
+          height: typeof img?.height === 'number' && img.height > 0 ? img.height : undefined,
+          subfolder: noteFolder
         });
       }
     });
   }
 
   // 视频（优先用 video_id 构造真实多档无水印直链：1080p / 720p / 540p / original）
-  const videoId = extractDouyinVideoId(item.video?.play_addr);
-  if (videoId) {
-    const encodedId = encodeURIComponent(videoId);
-    for (const spec of DOUYIN_RATIOS) {
-      variants.push({
-        quality: spec.quality,
-        url: `https://aweme.snssdk.com/aweme/v1/play/?video_id=${encodedId}&ratio=${spec.ratio}&line=0`,
-        ext: 'mp4',
-        engine: 'direct',
-        headers: mobileHeaders
-      });
-    }
-  } else {
-    const rawPlayUrl = pickFirstUrl(item.video?.play_addr?.url_list);
-    if (rawPlayUrl) {
-      const nwmUrl = rawPlayUrl.replace('/playwm/', '/play/').replace('playwm', 'play');
-      if (isPublicHttpUrl(nwmUrl)) {
-        const h = item.video?.height ?? 0;
-        const w = item.video?.width ?? 0;
-        const maxEdge = Math.max(h, w);
-        const minEdge = Math.min(h, w);
-        const isHd = minEdge >= 1080 || maxEdge >= 1920;
+  if (!isImageNote) {
+    const videoId = extractDouyinVideoId(item.video?.play_addr);
+    if (videoId) {
+      const encodedId = encodeURIComponent(videoId);
+      for (const spec of DOUYIN_RATIOS) {
         variants.push({
-          quality: isHd ? '1080p' : '720p',
-          url: nwmUrl,
+          quality: spec.quality,
+          url: `https://aweme.snssdk.com/aweme/v1/play/?video_id=${encodedId}&ratio=${spec.ratio}&line=0`,
           ext: 'mp4',
           engine: 'direct',
           headers: mobileHeaders
         });
       }
+    } else {
+      const rawPlayUrl = pickFirstUrl(item.video?.play_addr?.url_list);
+      if (rawPlayUrl) {
+        const nwmUrl = rawPlayUrl.replace('/playwm/', '/play/').replace('playwm', 'play');
+        if (isPublicHttpUrl(nwmUrl)) {
+          const h = item.video?.height ?? 0;
+          const w = item.video?.width ?? 0;
+          const maxEdge = Math.max(h, w);
+          const minEdge = Math.min(h, w);
+          const isHd = minEdge >= 1080 || maxEdge >= 1920;
+          variants.push({
+            quality: isHd ? '1080p' : '720p',
+            url: nwmUrl,
+            ext: 'mp4',
+            engine: 'direct',
+            headers: mobileHeaders
+          });
+        }
+      }
     }
   }
 
-  // 背景音乐
+  // 背景音乐 / 原声
   const musicUrl = pickFirstUrl(item.music?.play_url?.url_list);
   if (musicUrl) {
     variants.push({
@@ -193,18 +230,35 @@ export function parseDouyinRouterHtml(html: string, canonicalUrl: string): Parse
       url: musicUrl,
       ext: 'mp3',
       engine: 'direct',
-      headers: mobileHeaders
+      headers: mobileHeaders,
+      subfolder: noteFolder
     });
+  } else if (isImageNote) {
+    // 图文笔记的 music.play_url 常缺失，此时 video.play_addr 指向的就是原声文件（audio/mp4 → m4a）
+    const noteAudio = isPublicHttpUrl(item.video?.play_addr?.uri)
+      ? item.video!.play_addr!.uri
+      : pickFirstUrl(item.video?.play_addr?.url_list);
+    if (noteAudio && isPublicHttpUrl(noteAudio)) {
+      variants.push({
+        quality: 'audio',
+        url: noteAudio,
+        ext: 'm4a',
+        engine: 'direct',
+        headers: mobileHeaders,
+        subfolder: noteFolder
+      });
+    }
   }
 
   if (variants.length === 0) {
     throw new Error('抖音作品中未找到可下载的视频/图片/音频直链');
   }
 
-  const coverUrl =
-    pickFirstUrl(item.video?.cover?.url_list) ||
-    pickFirstUrl(item.video?.origin_cover?.url_list) ||
-    pickFirstUrl(item.images?.[0]?.url_list);
+  const coverUrl = isImageNote
+    ? pickFirstUrl(item.images?.[0]?.url_list) || pickFirstUrl(item.video?.cover?.url_list)
+    : pickFirstUrl(item.video?.cover?.url_list) ||
+      pickFirstUrl(item.video?.origin_cover?.url_list) ||
+      pickFirstUrl(item.images?.[0]?.url_list);
 
   const durationMs = item.video?.duration;
   const durationSec =
@@ -222,20 +276,42 @@ export function parseDouyinRouterHtml(html: string, canonicalUrl: string): Parse
     videoId: item.aweme_id || undefined,
     uploadDate: formatUnixDate(item.create_time),
     description: (item.desc || '').trim() || undefined,
-    variants
+    variants,
+    mediaKind: isImageNote ? 'images' : 'video'
   };
+}
+
+/** 提取抖音长文章 ID（www.douyin.com/article/{id} 或 iesdouyin.com/share/article/{id}） */
+export function extractDouyinArticleId(rawUrl: string): string | undefined {
+  const m = rawUrl.match(/douyin\.com\/(?:share\/)?article\/(\d{6,})/i);
+  return m?.[1];
 }
 
 /** 将 douyin.com 长链规整为 iesdouyin.com 移动端分享页链接（v.douyin.com 短链直接保留待重定向） */
 export function normalizeDouyinShareTarget(rawUrl: string): string {
   const trimmed = rawUrl.trim();
+  const shortLink = /v\.douyin\.com/i.test(trimmed);
+  const articleMatch = trimmed.match(/douyin\.com\/(?:share\/)?article\/(\d{6,})/i);
+  if (articleMatch && !shortLink) {
+    return `https://www.douyin.com/article/${articleMatch[1]}`;
+  }
   const videoMatch = trimmed.match(/douyin\.com\/video\/(\d+)/i);
-  if (videoMatch && !/v\.douyin\.com/i.test(trimmed)) {
+  if (videoMatch && !shortLink) {
     return `https://www.iesdouyin.com/share/video/${videoMatch[1]}/`;
   }
   const noteMatch = trimmed.match(/douyin\.com\/note\/(\d+)/i);
-  if (noteMatch && !/v\.douyin\.com/i.test(trimmed)) {
+  if (noteMatch && !shortLink) {
     return `https://www.iesdouyin.com/share/note/${noteMatch[1]}/`;
+  }
+  // m.douyin.com/share/video|note/{id}
+  const mShareMatch = trimmed.match(/m\.douyin\.com\/share\/(video|note)\/(\d+)/i);
+  if (mShareMatch) {
+    return `https://www.iesdouyin.com/share/${mShareMatch[1].toLowerCase()}/${mShareMatch[2]}/`;
+  }
+  // 网页版弹层链接：www.douyin.com/discover?modal_id=xxx / ?modal_id=xxx
+  const modalMatch = trimmed.match(/douyin\.com\/[^?#]*\?[^#]*\bmodal_id=(\d+)/i);
+  if (modalMatch) {
+    return `https://www.iesdouyin.com/share/video/${modalMatch[1]}/`;
   }
   return trimmed;
 }
@@ -260,7 +336,24 @@ function readStreamText(stream: NodeJS.ReadableStream, maxBytes: number): Promis
 
 /** 发起请求并解析抖音无水印作品信息 */
 export async function douyinMobileParse(rawUrl: string): Promise<ParseResult> {
+  // 抖音长文章（aweme_type=163，article_info.markdown）走网页版详情通道
+  const directArticleId = extractDouyinArticleId(rawUrl);
+  if (directArticleId) {
+    return douyinArticleParse(directArticleId, rawUrl.trim());
+  }
   const targetUrl = normalizeDouyinShareTarget(rawUrl);
+  if (/live\.douyin\.com/i.test(targetUrl)) {
+    throw new Error('暂不支持抖音直播间链接（目前支持：视频、图文笔记、长文章、合集/主页）');
+  }
+  if (/douyin\.com\/user\//i.test(targetUrl)) {
+    throw new Error('这是抖音博主主页链接，请切换到「用户主页下载」或使用内置浏览器「采集当前页」');
+  }
+  if (/douyin\.com\/collection\//i.test(targetUrl)) {
+    throw new Error('这是抖音合集链接，请切换到「播放列表下载」，或在作品页展开合集后用内置浏览器采集');
+  }
+  if (/douyin\.com\/(?:search|hashtag|jingxuan|discover)(?:\/|\?|$)/i.test(targetUrl) && !/modal_id=/i.test(targetUrl)) {
+    throw new Error('这是抖音发现 / 搜索页链接，请打开具体作品后复制作品链接再解析（支持视频、图文、长文章）');
+  }
   const res = await requestValidated(targetUrl, {
     method: 'GET',
     headers: {
@@ -269,15 +362,27 @@ export async function douyinMobileParse(rawUrl: string): Promise<ParseResult> {
     },
     timeoutMs: 15000
   });
+  // 短链可能重定向到长文章页（www.douyin.com/article/{id}）
+  const redirectedArticleId = extractDouyinArticleId(res.finalUrl || targetUrl);
+  if (redirectedArticleId) {
+    res.res.resume();
+    return douyinArticleParse(redirectedArticleId, rawUrl.trim());
+  }
   if (res.status < 200 || res.status >= 300) {
     res.res.resume();
     throw new Error(`抖音分享页 HTTP ${res.status}`);
   }
   const html = await readStreamText(res.res, MAX_HTML_BYTES);
   const parsed = parseDouyinRouterHtml(html, rawUrl.trim());
+  const videoVariants = parsed.variants.filter((v) => v.ext === 'mp4');
+
+  // 与移动端 HEAD 体积探测并行：通过隐藏窗口补全网页版详情里的 4K/2K 档位
+  const webVariantsPromise =
+    parsed.videoId && videoVariants.length > 0
+      ? fetchDouyinWebVariants(parsed.videoId).catch(() => null)
+      : Promise.resolve(null);
 
   // Best-effort 并行 HEAD 探测所有 mp4 清晰度的真实文件体积（单档 5s 超时，失败不阻断解析）
-  const videoVariants = parsed.variants.filter((v) => v.ext === 'mp4');
   if (videoVariants.length > 0) {
     await Promise.allSettled(
       videoVariants.map(async (v) => {
@@ -297,6 +402,32 @@ export async function douyinMobileParse(rawUrl: string): Promise<ParseResult> {
         }
       })
     );
+  }
+
+  // 合并网页详情返回的 4K / 2K / 1080p / 720p / 540p MP4 档位；original 与音频保持在后
+  const webVariants = await webVariantsPromise;
+  if (webVariants && webVariants.length > 0) {
+    const webByQuality = new Map(webVariants.map((v) => [v.quality.toLowerCase(), v]));
+    const mobileVideos = parsed.variants.filter((v) => v.ext === 'mp4');
+    const mobileByQuality = new Map(mobileVideos.map((v) => [v.quality.toLowerCase(), v]));
+    const orderedVideos: Variant[] = [];
+    const used = new Set<string>();
+    for (const q of ['4k', '2k', '1080p', '720p', '540p']) {
+      const web = webByQuality.get(q);
+      const mobile = mobileByQuality.get(q);
+      if (web) {
+        orderedVideos.push(web);
+        used.add(q);
+      } else if (mobile) {
+        orderedVideos.push(mobile);
+        used.add(q);
+      }
+    }
+    for (const v of mobileVideos) {
+      const q = v.quality.toLowerCase();
+      if (!used.has(q)) orderedVideos.push(v);
+    }
+    parsed.variants = [...orderedVideos, ...parsed.variants.filter((v) => v.ext !== 'mp4')];
   }
 
   return parsed;

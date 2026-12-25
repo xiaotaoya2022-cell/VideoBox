@@ -1,0 +1,712 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self' data:; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>VideoBox</title>
+    <script>
+      (function () {
+        var p = new URLSearchParams(location.search);
+        document.documentElement.dataset.theme = p.get('theme') === 'dark' ? 'dark' : 'light';
+        if (p.get('hint') === '1') document.documentElement.classList.add('hint-on');
+      })();
+    </script>
+    <style>
+      html,
+      body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: transparent;
+        -webkit-user-select: none;
+        user-select: none;
+        cursor: default;
+        pointer-events: none;
+        font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+      }
+
+      /* 等待态：整个窗口可点击，光标只在卡片上显示手型 */
+      html:not(.go) body {
+        pointer-events: auto;
+      }
+
+      html:not(.go) .card {
+        cursor: pointer;
+      }
+
+      #gl {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+        background: transparent;
+      }
+
+      /* ── 等待态：一块真正有承载力的 320×320 圆角玻璃卡片 + 208px Logo ── */
+      .stage {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 320px;
+        height: 320px;
+        margin: -160px 0 0 -160px;
+        will-change: transform, opacity;
+        transform-origin: 50% 50%;
+      }
+
+      html.logo-in .stage {
+        animation: stage-in 420ms cubic-bezier(0.2, 0.9, 0.25, 1) both;
+      }
+
+      @keyframes stage-in {
+        0% {
+          opacity: 0;
+          transform: scale(0.84);
+          filter: blur(5px);
+        }
+        46% {
+          opacity: 1;
+          transform: scale(1.045);
+          filter: blur(0);
+        }
+        70% {
+          transform: scale(0.985);
+        }
+        86% {
+          transform: scale(1.012);
+        }
+        100% {
+          opacity: 1;
+          transform: scale(1);
+          filter: blur(0);
+        }
+      }
+
+      .card {
+        position: absolute;
+        inset: 0;
+        transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+        will-change: transform;
+      }
+
+      /* 悬停轻抬：等待态唯一的“活着”的提示，克制不闪烁 */
+      html:not(.go) .stage:hover .card {
+        transform: translateY(-3px);
+      }
+
+      /* 按下：卡片与 Logo 一起真实“按入” */
+      html.pressed .card {
+        transform: scale(0.964) translateY(1px) !important;
+        transition: transform 70ms cubic-bezier(0.3, 0.8, 0.3, 1);
+      }
+
+      .card-bg {
+        position: absolute;
+        inset: 0;
+        border-radius: 40px;
+        background: linear-gradient(155deg, rgba(255, 255, 255, 0.97) 0%, rgba(240, 244, 249, 0.95) 100%);
+        border: 1px solid rgba(255, 255, 255, 0.92);
+        box-shadow: 0 26px 64px rgba(15, 23, 42, 0.2), 0 8px 22px rgba(15, 23, 42, 0.1),
+          inset 0 1px 0 rgba(255, 255, 255, 0.95);
+        -webkit-backdrop-filter: blur(16px);
+        backdrop-filter: blur(16px);
+        transition: opacity 130ms ease-out, box-shadow 180ms ease;
+      }
+
+      html[data-theme='dark'] .card-bg {
+        background: linear-gradient(155deg, rgba(30, 35, 48, 0.96) 0%, rgba(15, 18, 26, 0.95) 100%);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        box-shadow: 0 28px 72px rgba(0, 0, 0, 0.58), 0 8px 24px rgba(0, 0, 0, 0.42),
+          inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      }
+
+      html:not(.go) .stage:hover .card-bg {
+        box-shadow: 0 32px 74px rgba(15, 23, 42, 0.24), 0 10px 26px rgba(15, 23, 42, 0.12),
+          inset 0 1px 0 rgba(255, 255, 255, 0.95);
+      }
+
+      html[data-theme='dark']:not(.go) .stage:hover .card-bg {
+        box-shadow: 0 34px 80px rgba(0, 0, 0, 0.62), 0 10px 28px rgba(0, 0, 0, 0.46),
+          inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      }
+
+      /* 阶段 B：卡片底板迅速淡出，由 shader 内同尺寸、同圆角的“窗口开口”无缝接手 */
+      html.go .card-bg {
+        opacity: 0;
+      }
+
+      .hint {
+        position: absolute;
+        left: 0;
+        top: calc(100% + 22px);
+        width: 100%;
+        text-align: center;
+        font-size: 13px;
+        letter-spacing: 0.12em;
+        color: rgba(30, 41, 59, 0.55);
+        opacity: 0;
+        will-change: opacity;
+        pointer-events: none;
+      }
+
+      html[data-theme='dark'] .hint {
+        color: rgba(226, 232, 240, 0.55);
+      }
+
+      /* 仅首次启动显示“点击任意处开始”，入场落定后淡入，不抢 Logo 的戏 */
+      html.hint-on.logo-in .hint {
+        animation: hint-in 420ms ease-out 480ms both;
+      }
+
+      @keyframes hint-in {
+        0% {
+          opacity: 0;
+          transform: translateY(4px);
+        }
+        100% {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      html.go .hint {
+        animation: none !important;
+        opacity: 0;
+        transition: opacity 110ms ease-out;
+      }
+
+      /* ── Logo（208px，居中于卡片） ── */
+      .logo-wrap {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 208px;
+        height: 208px;
+        margin: -104px 0 0 -104px;
+        will-change: transform, opacity;
+        transform-origin: 50% 50%;
+      }
+
+      .logo {
+        width: 100%;
+        height: 100%;
+        display: block;
+        object-fit: contain;
+        filter: drop-shadow(0 16px 28px rgba(8, 15, 35, 0.24)) drop-shadow(0 3px 9px rgba(8, 15, 35, 0.14));
+      }
+
+      html[data-theme='dark'] .logo {
+        filter: drop-shadow(0 18px 32px rgba(0, 0, 0, 0.5)) drop-shadow(0 3px 10px rgba(0, 0, 0, 0.36));
+      }
+
+      .sheen {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        border-radius: 44px;
+        overflow: hidden;
+        -webkit-mask: url(icon.png) center / contain no-repeat;
+        mask: url(icon.png) center / contain no-repeat;
+      }
+
+      .sheen::after {
+        content: '';
+        position: absolute;
+        top: -20%;
+        bottom: -20%;
+        width: 46%;
+        left: -60%;
+        opacity: 0;
+        background: linear-gradient(
+          100deg,
+          rgba(255, 255, 255, 0) 0%,
+          rgba(255, 255, 255, 0.5) 48%,
+          rgba(255, 255, 255, 0) 100%
+        );
+        transform: skewX(-14deg);
+      }
+
+      /* 起爆瞬间：Logo 后方聚成的一道窄四色亮弧 */
+      .burst {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 248px;
+        height: 248px;
+        margin: -124px 0 0 -124px;
+        border-radius: 50%;
+        background: conic-gradient(
+          from 205deg,
+          rgba(255, 255, 255, 0) 0deg,
+          rgba(124, 146, 255, 0.9) 42deg,
+          rgba(255, 158, 201, 0.95) 110deg,
+          rgba(255, 198, 146, 0.9) 180deg,
+          rgba(143, 232, 210, 0.9) 242deg,
+          rgba(255, 255, 255, 0) 304deg,
+          rgba(255, 255, 255, 0) 360deg
+        );
+        -webkit-mask: radial-gradient(closest-side, transparent 75%, #000 78%, #000 84%, transparent 87%);
+        mask: radial-gradient(closest-side, transparent 75%, #000 78%, #000 84%, transparent 87%);
+        filter: blur(0.4px) drop-shadow(0 0 12px rgba(150, 170, 255, 0.55));
+        opacity: 0;
+        transform: scale(0.5);
+        pointer-events: none;
+      }
+
+      html.go .burst {
+        animation: burst 380ms cubic-bezier(0.2, 0.7, 0.25, 1) forwards;
+      }
+
+      @keyframes burst {
+        0% {
+          opacity: 0;
+          transform: scale(0.5);
+        }
+        22% {
+          opacity: 0.95;
+          transform: scale(0.89);
+        }
+        100% {
+          opacity: 0;
+          transform: scale(1.52);
+        }
+      }
+
+      /* 阶段 B：Logo 先真实“按入”再向内收束消失（蓄力 → 加速砸入），与向外冲击波形成“一收一放” */
+      html.go .logo-wrap {
+        animation: logo-out 240ms cubic-bezier(0.5, 0, 0.8, 0.25) forwards;
+      }
+
+      @keyframes logo-out {
+        0% {
+          opacity: 1;
+          transform: scale(1);
+          filter: blur(0);
+        }
+        26% {
+          opacity: 1;
+          transform: scale(0.94);
+          filter: blur(0);
+        }
+        64% {
+          opacity: 0.6;
+          transform: scale(0.74);
+        }
+        100% {
+          opacity: 0;
+          transform: scale(0.36);
+          filter: blur(2.4px);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="gl"></canvas>
+    <div class="stage" id="stage">
+      <div class="card">
+        <div class="card-bg"></div>
+        <div class="burst" aria-hidden="true"></div>
+        <div class="logo-wrap" id="logo">
+          <img class="logo" src="icon.png" alt="" draggable="false" />
+          <i class="sheen"></i>
+        </div>
+      </div>
+      <div class="hint" id="hint">点击任意处开始</div>
+    </div>
+    <script>
+      (function () {
+        var root = document.documentElement;
+        var canvas = document.getElementById('gl');
+        var isDark = new URLSearchParams(location.search).get('theme') === 'dark';
+        var targetP = 0;
+        var shownP = 0;
+        var stage = 0; // 0 = 等待态（仅卡片 + Logo）；1 = 冲击波 + 窗口开口展开
+        var live = 0; // 0 = 展开阶段（开口内显示 1:1 快照）；1 = 主界面已在下方显现（冲刷处 alpha=0）
+        var cssW = 1;
+        var cssH = 1;
+        var gl = null;
+        var program = null;
+        var texture = null;
+        var uniforms = null;
+        var hasSnap = 0;
+
+        var VERT = [
+          'attribute vec2 aPos;',
+          'varying vec2 vUv;',
+          'void main() {',
+          '  vUv = aPos * 0.5 + 0.5;',
+          '  gl_Position = vec4(aPos, 0.0, 1.0);',
+          '}'
+        ].join('\n');
+
+        // 光学冲击波 + 窗口开口展开：
+        // - 窗口开口从 320×320 卡片位置（圆角 40）以 easeOutCubic 在波程前 26% 内撑开至整窗；
+        //   开口内直接以 1:1 显示主界面快照（中心向外裁切显影，不缩略不拉伸，文字始终锐利）；
+        // - 波前是一条约 130px 宽的大尺度光学带：内侧提亮（rim/crest）、外侧冷影（cool）、
+        //   径向推压折射（prof）、边缘 ~14% 色散（chroma）、贴着波前的窄四色光谱环（spec，随波前移动并快速衰减）；
+        // - 波前扫过处 alpha 归零，露出下方逐像素一致的实时主界面；颜色只在波前经过的瞬间存在，不常驻。
+        var FRAG = [
+          'precision highp float;',
+          'varying vec2 vUv;',
+          'uniform sampler2D uSnap;',
+          'uniform vec2 uRes;',
+          'uniform float uP;',
+          'uniform float uHasSnap;',
+          'uniform float uDark;',
+          'uniform float uPulse;',
+          'uniform float uStage;',
+          'uniform float uLive;',
+          'float hash21(vec2 p) {',
+          '  p = fract(p * vec2(123.34, 456.21));',
+          '  p += dot(p, p + 45.32);',
+          '  return fract(p.x * p.y);',
+          '}',
+          'float vnoise(vec2 p) {',
+          '  vec2 i = floor(p);',
+          '  vec2 f = fract(p);',
+          '  f = f * f * (3.0 - 2.0 * f);',
+          '  float a = hash21(i);',
+          '  float b = hash21(i + vec2(1.0, 0.0));',
+          '  float c = hash21(i + vec2(0.0, 1.0));',
+          '  float d = hash21(i + vec2(1.0, 1.0));',
+          '  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);',
+          '}',
+          'float fbm3(vec2 p) {',
+          '  float v = 0.0;',
+          '  float a = 0.5;',
+          '  for (int i = 0; i < 3; i++) {',
+          '    v += a * vnoise(p);',
+          '    p = p * 2.07 + vec2(13.7, 7.3);',
+          '    a *= 0.5;',
+          '  }',
+          '  return v;',
+          '}',
+          'void main() {',
+          '  if (uStage < 0.5) { gl_FragColor = vec4(0.0); return; }',
+          '  float p = clamp(uP, 0.0, 1.0);',
+          '  vec2 res = max(uRes, vec2(1.0));',
+          '  float minSide = min(res.x, res.y);',
+          '  vec2 px = (vUv - 0.5) * res;',
+          '  float dist = length(px);',
+          '  vec2 dir = dist > 0.0001 ? px / dist : vec2(0.0);',
+          '  float corner = length(res * 0.5);',
+          '  float t = p;',
+          // 窗口开口：从 320×320 卡片（半宽 160、圆角 40）以 smoothstep 在前 26% 波程内撑开到整窗
+          '  float et = clamp(p / 0.26, 0.0, 1.0);',
+          '  float e = et * et * (3.0 - 2.0 * et);',
+          '  float halfW = mix(160.0, res.x * 0.5, e);',
+          '  float halfH = mix(160.0, res.y * 0.5, e);',
+          '  float radius = mix(40.0, 12.0, e);',
+          '  vec2 q = abs(px) - vec2(halfW, halfH) + vec2(radius);',
+          '  float rectSdf = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;',
+          '  float inside = 1.0 - smoothstep(-0.9, 0.9, rectSdf);',
+          '  float border = 1.0 - smoothstep(0.5, 1.9, abs(rectSdf));',
+          '  float shadow = (1.0 - inside) * exp(-max(rectSdf, 0.0) / 20.0) * (uDark > 0.5 ? 0.46 : 0.22);',
+          // 波前几何：从中心 r≈0 向外，p=1 越过最远角；波前保持连贯（只留轻幅不规则）
+          '  float startR = minSide * 0.004;',
+          '  float R = mix(startR, corner * 1.16, p);',
+          '  float band = max(126.0, minSide * 0.155);',
+          '  float angNoise = fbm3(vec2(dir.x * 2.2, dir.y * 2.2) + vec2(2.7, 6.1) + vec2(0.0, t * 0.5));',
+          '  float fieldNoise = fbm3(px * 0.0028 + vec2(0.0, -t * 1.1) + vec2(7.3, 4.4));',
+          '  float settle = 1.0 - smoothstep(0.82, 1.0, p);',
+          '  float front = R * (1.0 + settle * ((angNoise - 0.5) * 0.30 + (fieldNoise - 0.5) * 0.18));',
+          '  float sd = dist - front;',
+          // 宽过渡带：波前扫过处逐步变清（live=1 时 alpha 归零露出真实主界面）
+          '  float cover = smoothstep(-band * 0.40, band * 0.75, sd);',
+          '  cover *= 1.0 - smoothstep(0.985, 1.0, p);',
+          // 光学剖面（都在 alpha 尚未清零的“波前玻璃”上）：
+          // prof：径向推压窗口（后方 0 → 前方峰 → 0）
+          '  float prof = sin(clamp((sd / band + 0.28) / 0.98, 0.0, 1.0) * 3.14159265);',
+          '  float rim = exp(-pow((sd - band * 0.02) / (band * 0.20), 2.0)) * cover;',
+          '  float crest = exp(-pow((sd + band * 0.005) / (band * 0.04), 2.0)) * cover;',
+          '  float spec = exp(-pow((sd - band * 0.075) / (band * 0.14), 2.0)) * cover;',
+          '  float cool = exp(-pow((sd - band * 0.64) / (band * 0.32), 2.0)) * cover;',
+          // 热流：只做轻微的透明介质不均匀（不把画面搅成液体）
+          '  float plume = fbm3(px * 0.0042 + vec2(1.3, t * 2.4));',
+          '  float eddy = fbm3(px * 0.0095 - vec2(t * 0.9, t * 3.0) + vec2(4.0, 9.0));',
+          '  float heat = clamp(0.78 + 0.52 * plume + 0.26 * eddy, 0.35, 1.35);',
+          // 位移场：以径向推压为主 + 少量横向扰动，保证文字主体锐利
+          '  vec2 w1 = vec2(fbm3(px * 0.0050 + vec2(3.7, t * 2.9)) - 0.5, fbm3(px * 0.0050 + vec2(-6.1, t * 2.9 + 2.7)) - 0.5);',
+          '  vec2 w2 = vec2(vnoise(px * 0.016 + vec2(t * 5.5, 0.0)) - 0.5, vnoise(px * 0.016 + vec2(7.7, -t * 5.5)) - 0.5);',
+          '  float ampPx = max(10.5, minSide * 0.017) * mix(0.85, 1.0, e);',
+          '  vec2 field = dir * (prof * 0.95) + (w1 * 0.34 + w2 * 0.10) * prof;',
+          '  vec2 disp = field * (ampPx * cover * heat);',
+          // 色散：只在推压带边缘，最大约 14%
+          '  float chroma = 0.14 * clamp(prof, 0.0, 1.0) * cover;',
+          '  vec2 uvG = clamp(vUv - disp / res, 0.0, 1.0);',
+          '  vec2 uvR = clamp(vUv - disp * (1.0 + chroma) / res, 0.0, 1.0);',
+          '  vec2 uvB = clamp(vUv - disp * (1.0 - chroma) / res, 0.0, 1.0);',
+          '  float alpha = 0.0;',
+          '  vec3 col = vec3(0.0);',
+          '  if (uHasSnap > 0.5) {',
+          '    vec3 snap = vec3(0.0);',
+          '    snap.r = texture2D(uSnap, uvR).r;',
+          '    snap.g = texture2D(uSnap, uvG).g;',
+          '    snap.b = texture2D(uSnap, uvB).b;',
+          '    col = snap;',
+          // 波前窄四色光谱环（Aurora 蓝紫 / 桃粉 / 暖橙 / 薄荷），沿波前方位缓慢变色、只在波前存在
+          '    float hueA = fbm3(px * 0.0016 + vec2(11.0, 3.0) + vec2(t * 0.40, 0.0));',
+          '    float hueB = fbm3(px * 0.0021 + vec2(3.0, 17.0) + vec2(0.0, t * 0.34));',
+          '    vec3 specCol = mix(vec3(0.48, 0.60, 1.0), vec3(1.0, 0.62, 0.80), smoothstep(0.26, 0.60, hueA));',
+          '    specCol = mix(specCol, vec3(1.0, 0.78, 0.55), smoothstep(0.48, 0.80, hueB));',
+          '    specCol = mix(specCol, vec3(0.56, 0.93, 0.82), smoothstep(0.68, 0.92, hueA) * 0.7);',
+          '    float grain = hash21(px * 0.83 + vec2(floor(p * 60.0), 3.1)) - 0.5;',
+          '    if (uDark > 0.5) {',
+          '      col = mix(col, col * 0.80, cool);',
+          '      col += vec3(0.82, 0.92, 1.0) * (rim * 0.15);',
+          '      col = mix(col, vec3(1.0, 0.99, 0.97), crest * 0.34);',
+          '      col = mix(col, specCol, spec * 0.62);',
+          '      col += specCol * (spec * 0.12);',
+          '      col += vec3(grain * 0.008 * cover);',
+          '      col = clamp(col, 0.0, 1.0);',
+          '    } else {',
+          '      col = mix(col, col * vec3(0.86, 0.92, 1.02), cool * 0.90);',
+          '      col = mix(col, vec3(1.0, 0.995, 0.985), rim * 0.22);',
+          '      col = mix(col, vec3(1.0, 0.997, 0.992), crest * 0.5);',
+          '      col = mix(col, specCol, spec * 0.32);',
+          '      col += vec3(grain * 0.010 * cover);',
+          '      col = clamp(col, 0.0, 1.0);',
+          '    }',
+          // 展开阶段开口内恒不透明（1:1 快照）；主界面显现后（uLive=1）被冲刷处 alpha 归零
+          '    alpha = mix(1.0, cover, step(0.5, uLive));',
+          '    alpha *= inside;',
+          '    alpha *= 1.0 - smoothstep(0.985, 1.0, p);',
+          '  } else {',
+          '    col = uDark > 0.5 ? vec3(0.055, 0.06, 0.075) : vec3(0.945, 0.96, 0.973);',
+          '    alpha = inside;',
+          '  }',
+          '  vec3 rgb = col * alpha;',
+          // 窗口边框：波前抵达边缘时短暂提亮后回落
+          '  float boost = smoothstep(0.78, 0.95, p) * (1.0 - smoothstep(0.965, 1.0, p));',
+          '  vec3 frameCol = uDark > 0.5 ? vec3(0.86, 0.91, 1.0) : vec3(0.07, 0.11, 0.2);',
+          '  frameCol = mix(frameCol, uDark > 0.5 ? vec3(0.72, 0.82, 1.0) : vec3(0.24, 0.36, 0.72), boost * 0.7);',
+          '  float frameA = clamp(border, 0.0, 1.0) * mix(uDark > 0.5 ? 0.40 : 0.46, 0.75, boost);',
+          '  rgb = rgb * (1.0 - frameA) + frameCol * frameA;',
+          '  float outA = alpha * (1.0 - frameA) + frameA;',
+          '  outA = max(outA, shadow);',
+          '  gl_FragColor = vec4(rgb, outA);',
+          '}'
+        ].join('\n');
+
+        function compile(type, src) {
+          var sh = gl.createShader(type);
+          gl.shaderSource(sh, src);
+          gl.compileShader(sh);
+          if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+            console.error('[aura] shader compile failed:', gl.getShaderInfoLog(sh));
+            gl.deleteShader(sh);
+            return null;
+          }
+          return sh;
+        }
+
+        function initGL() {
+          try {
+            gl = canvas.getContext('webgl', {
+              alpha: true,
+              premultipliedAlpha: true,
+              antialias: false,
+              depth: false,
+              stencil: false,
+              preserveDrawingBuffer: false
+            });
+            if (!gl) return false;
+            var vs = compile(gl.VERTEX_SHADER, VERT);
+            var fs = compile(gl.FRAGMENT_SHADER, FRAG);
+            if (!vs || !fs) return false;
+            program = gl.createProgram();
+            gl.attachShader(program, vs);
+            gl.attachShader(program, fs);
+            gl.linkProgram(program);
+            if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+              console.error('[aura] program link failed:', gl.getProgramInfoLog(program));
+              return false;
+            }
+            gl.useProgram(program);
+            var buf = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+            var loc = gl.getAttribLocation(program, 'aPos');
+            gl.enableVertexAttribArray(loc);
+            gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+            uniforms = {
+              snap: gl.getUniformLocation(program, 'uSnap'),
+              res: gl.getUniformLocation(program, 'uRes'),
+              p: gl.getUniformLocation(program, 'uP'),
+              hasSnap: gl.getUniformLocation(program, 'uHasSnap'),
+              dark: gl.getUniformLocation(program, 'uDark'),
+              pulse: gl.getUniformLocation(program, 'uPulse'),
+              stage: gl.getUniformLocation(program, 'uStage'),
+              live: gl.getUniformLocation(program, 'uLive')
+            };
+            texture = gl.createTexture();
+            gl.bindTexture(gl.TEXTURE_2D, texture);
+            gl.texImage2D(
+              gl.TEXTURE_2D,
+              0,
+              gl.RGBA,
+              1,
+              1,
+              0,
+              gl.RGBA,
+              gl.UNSIGNED_BYTE,
+              new Uint8Array([0, 0, 0, 0])
+            );
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+            gl.uniform1i(uniforms.snap, 0);
+            gl.uniform1f(uniforms.dark, isDark ? 1 : 0);
+            gl.uniform1f(uniforms.hasSnap, 0);
+            gl.uniform1f(uniforms.stage, 0);
+            gl.uniform1f(uniforms.live, 0);
+            resizeGL();
+            return true;
+          } catch (err) {
+            console.error('[aura] init failed:', err);
+            return false;
+          }
+        }
+
+        function resizeGL() {
+          cssW = Math.max(1, window.innerWidth);
+          cssH = Math.max(1, window.innerHeight);
+          var dpr = Math.min(2, window.devicePixelRatio || 1);
+          canvas.width = Math.max(1, Math.round(cssW * dpr));
+          canvas.height = Math.max(1, Math.round(cssH * dpr));
+          if (gl) gl.viewport(0, 0, canvas.width, canvas.height);
+        }
+
+        function drawGL(p, ts) {
+          if (!gl || !program) return;
+          var t = ts || performance.now();
+          var pulse = 0.95 + 0.05 * Math.sin(t * 0.0065);
+          gl.clearColor(0, 0, 0, 0);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+          gl.useProgram(program);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, texture);
+          gl.uniform2f(uniforms.res, cssW, cssH);
+          gl.uniform1f(uniforms.p, p);
+          gl.uniform1f(uniforms.hasSnap, hasSnap);
+          gl.uniform1f(uniforms.pulse, pulse);
+          gl.uniform1f(uniforms.stage, stage);
+          gl.uniform1f(uniforms.live, live);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        }
+
+        function loop(ts) {
+          shownP = targetP;
+          // 等待态画布保持透明不绘制，点击触发后再开始渲染冲击波与窗口开口
+          if (stage > 0) drawGL(Math.max(0, Math.min(1, shownP)), ts);
+          requestAnimationFrame(loop);
+        }
+
+        window.__vbSetSnapshot = function (dataUrl) {
+          return new Promise(function (resolve) {
+            if (!gl || !dataUrl) {
+              hasSnap = 0;
+              resolve(false);
+              return;
+            }
+            var img = new Image();
+            img.onload = function () {
+              try {
+                gl.bindTexture(gl.TEXTURE_2D, texture);
+                gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+                hasSnap = 1;
+                gl.uniform1f(uniforms.hasSnap, 1);
+                resolve(true);
+              } catch (err) {
+                console.error('[aura] snapshot upload failed:', err);
+                hasSnap = 0;
+                resolve(false);
+              }
+            };
+            img.onerror = function () {
+              hasSnap = 0;
+              resolve(false);
+            };
+            img.src = dataUrl;
+          });
+        };
+
+        window.__vbAuraDebug = function () {
+          return {
+            targetP: targetP,
+            shownP: shownP,
+            hasSnap: hasSnap,
+            stage: stage,
+            live: live,
+            gl: !!gl,
+            program: !!program,
+            uniforms: uniforms ? Object.keys(uniforms) : null,
+            error: gl ? gl.getError() : null
+          };
+        };
+
+        window.__vbAuraProgress = function (p) {
+          var n = Number(p);
+          if (!isFinite(n)) return;
+          targetP = Math.max(0, Math.min(1, n));
+        };
+
+        window.__vbLogoIn = function () {
+          root.classList.add('logo-in');
+        };
+
+        window.__vbPhaseB = function () {
+          stage = 1;
+          targetP = 0;
+          root.classList.add('go');
+        };
+
+        window.__vbSetLive = function (v) {
+          live = v ? 1 : 0;
+        };
+
+        // 按下瞬间的即时按压反馈（先于 IPC 往返，卡片与 Logo 一起被“按入”）
+        window.addEventListener(
+          'pointerdown',
+          function (ev) {
+            if (ev.button === 0 && stage === 0) root.classList.add('pressed');
+          },
+          true
+        );
+
+        window.addEventListener('resize', function () {
+          resizeGL();
+        });
+
+        if (!initGL()) {
+          canvas.style.display = 'none';
+          cssW = Math.max(1, window.innerWidth);
+          cssH = Math.max(1, window.innerHeight);
+          gl = null;
+        }
+        var logoImgEl = document.querySelector('.logo');
+        window.__vbAuxReady =
+          logoImgEl && logoImgEl.decode
+            ? logoImgEl
+                .decode()
+                .catch(function () {
+                  return true;
+                })
+                .then(function () {
+                  return true;
+                })
+            : Promise.resolve(true);
+        requestAnimationFrame(loop);
+      })();
+    </script>
+  </body>
+</html>

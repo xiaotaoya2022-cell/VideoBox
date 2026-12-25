@@ -21,7 +21,9 @@ import {
   deleteDownloadTask
 } from './db';
 import { getSettings } from './settings';
-import { dedupePath, renderRelativePath } from './naming';
+import { registerAssetFromDownload } from './assets';
+import { workerManager, type WorkerEvent } from './worker';
+import { dedupePath, insertSubfolder, renderRelativePath } from './naming';
 import { parseWithFallback, detectPlatform } from '../engines/registry';
 import { douyinParse, DouyinServiceError } from '../engines/douyinApi/client';
 import { bridgeParse, BridgeDownload, BridgeError, buildChildEnv } from '../engines/ytdlp/bridge';
@@ -62,6 +64,24 @@ function broadcast(channel: string, payload: unknown): void {
 
 function emitTask(row: DownloadTaskRow): void {
   broadcast(IPC.taskUpdate, row);
+  for (const listener of taskChangeListeners) {
+    try {
+      listener(row);
+    } catch {
+      // listener 异常不影响下载主流程
+    }
+  }
+}
+
+type TaskChangeListener = (row: DownloadTaskRow) => void;
+const taskChangeListeners = new Set<TaskChangeListener>();
+
+/** 主进程内部订阅任务状态变化（系统托盘状态刷新等）；返回取消订阅函数 */
+export function onTaskChange(listener: TaskChangeListener): () => void {
+  taskChangeListeners.add(listener);
+  return () => {
+    taskChangeListeners.delete(listener);
+  };
 }
 
 function emitParse(row: ParseTaskRow): void {
@@ -81,6 +101,7 @@ function fileTypeOf(v: Variant): string {
   if (q === 'audio') return 'audio';
   if (q === 'cover' || v.ext.match(/^(jpg|jpeg|png|webp|gif)$/i)) return 'image';
   if (v.ext.match(/^(srt|vtt|ass|ssa)$/i)) return 'subtitle';
+  if (v.ext.match(/^(md|markdown|txt)$/i) || q.startsWith('article')) return 'text';
   return 'video';
 }
 
@@ -145,6 +166,8 @@ function computeSavePath(result: ParseResult, variant: Variant, batchIndex?: num
   const d = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
   const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
+  // 图集：每张图带稳定序号后缀（-图1 / -图2 …），避免多张图片共用同一路径互相覆盖
+  const imageSeq = /^image(\d+)$/i.exec(variant.quality);
   const vars = {
     platform: result.platform,
     user_name: result.uploader ?? 'unknown',
@@ -158,9 +181,27 @@ function computeSavePath(result: ParseResult, variant: Variant, batchIndex?: num
     extension: variant.ext
   };
   const rel = renderRelativePath(s.namingTemplate, vars);
-  const abs = path.join(s.downloadDir, rel);
+  let abs: string;
+  if (variant.subfolder) {
+    // 同作品多资产归档：在平台目录下新建「作品名」子文件夹，全部图片/原声放进去，
+    // 避免一次性下载几十张图后与其他图文作品混在同一目录；自定义模板没有平台段时补上平台目录
+    abs = path.join(s.downloadDir, insertSubfolder(rel, result.platform, variant.subfolder));
+  } else {
+    abs = path.join(s.downloadDir, rel);
+  }
+  if (imageSeq) {
+    // 序号加在截断之后，长标题也不会把“-图N”截掉
+    const ext = path.extname(abs);
+    abs = `${abs.slice(0, abs.length - ext.length)}-图${Number(imageSeq[1])}${ext}`;
+  }
   ensureDir(path.dirname(abs));
-  return dedupePath(abs);
+  // 除了磁盘已有文件，还要避开下载队列里占用但尚未落盘的路径（批量入队时尤其重要）
+  const reserved = new Set(
+    listDownloadTasks()
+      .filter((t) => t.status !== 'failed' && t.status !== 'canceled')
+      .map((t) => t.savePath.toLowerCase())
+  );
+  return dedupePath(abs, (p) => reserved.has(p.toLowerCase()));
 }
 
 function notifyDone(row: DownloadTaskRow): void {
@@ -622,10 +663,91 @@ function sleepAria(ms: number): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// Rust Worker 执行器（直链下载：续传 / SHA-256 / 后处理 / journal 崩溃恢复）
+// ---------------------------------------------------------------------------
+class WorkerRunner {
+  private paused = false;
+  private canceled = false;
+  private off: (() => void) | null = null;
+
+  constructor(
+    private readonly task: DownloadTaskRow,
+    private readonly variant: Variant | null,
+    private readonly onUpdate: (patch: Partial<DownloadTaskRow>) => void,
+    private readonly onDone: (finalPath: string) => void,
+    private readonly onError: (code: string, message: string) => void,
+    private readonly proxy?: string
+  ) {}
+
+  private cleanup(): void {
+    if (this.off) {
+      this.off();
+      this.off = null;
+    }
+  }
+
+  run(): void {
+    this.off = workerManager.onEvent((ev: WorkerEvent) => {
+      if (ev.id !== this.task.id) return;
+      if (ev.event === 'progress') {
+        if (this.paused || this.canceled) return;
+        const downloaded = Number(ev.downloaded ?? 0);
+        const total = Number(ev.total ?? this.task.totalBytes ?? 0);
+        this.onUpdate({
+          status: 'downloading',
+          progress: total > 0 ? Math.min(99.9, (downloaded / total) * 100) : 0,
+          downloadedBytes: downloaded,
+          totalBytes: total,
+          speed: Number(ev.speed ?? 0),
+          eta: Number(ev.eta ?? 0)
+        });
+      } else if (ev.event === 'done') {
+        if (this.paused || this.canceled) return;
+        this.cleanup();
+        this.onDone(ev.path || this.task.savePath);
+      } else if (ev.event === 'error') {
+        if (this.paused || this.canceled) return;
+        this.cleanup();
+        this.onError(ev.code || 'worker_error', ev.message || 'Worker 下载失败');
+      } else if (ev.event === 'canceled') {
+        this.cleanup();
+      }
+    });
+    const headers: Record<string, string> = {
+      'User-Agent': DEFAULT_UA_CACHE,
+      ...(this.variant?.headers ?? {})
+    };
+    const ok = workerManager.submit({
+      id: this.task.id,
+      url: this.task.variantUrl,
+      dest: this.task.savePath,
+      headers,
+      totalBytes: this.task.totalBytes > 0 ? this.task.totalBytes : undefined,
+      proxy: this.proxy
+    });
+    if (!ok) {
+      this.cleanup();
+      this.onError('worker_unavailable', 'Rust Worker 启动失败');
+    }
+  }
+
+  pause(): void {
+    this.paused = true;
+    workerManager.pause(this.task.id);
+  }
+
+  cancel(): void {
+    this.canceled = true;
+    workerManager.cancel(this.task.id);
+    this.cleanup();
+  }
+}
+
+// ---------------------------------------------------------------------------
 // TaskManager
 // ---------------------------------------------------------------------------
 
-type Runner = DirectRunner | YtdlpRunner | M3u8Runner | Aria2Runner;
+type Runner = DirectRunner | YtdlpRunner | M3u8Runner | Aria2Runner | WorkerRunner;
 
 class TaskManagerImpl {
   private queue: string[] = [];
@@ -878,6 +1000,11 @@ class TaskManagerImpl {
         error: null
       });
       if (updated) emitTask(updated);
+      try {
+        registerAssetFromDownload(updated ?? row);
+      } catch {
+        // 素材入库失败不影响下载收尾
+      }
       notifyDone(updated ?? row);
       this.pump();
     };
@@ -890,6 +1017,19 @@ class TaskManagerImpl {
       if (updated) emitTask(updated);
       this.pump();
     };
+    // 自带正文的文本变体（抖音长文章 Markdown / TXT）：直接写盘，不走网络下载
+    if (variant && typeof variant.textContent === 'string') {
+      try {
+        ensureDir(path.dirname(row.savePath));
+        fs.writeFileSync(row.savePath, variant.textContent, 'utf-8');
+        const bytes = Buffer.byteLength(variant.textContent, 'utf-8');
+        onUpdate({ status: 'downloading', progress: 99, downloadedBytes: bytes, totalBytes: bytes, speed: 0, eta: 0 });
+        onDone(row.savePath);
+      } catch (e) {
+        onError('write_failed', `写入文件失败：${e instanceof Error ? e.message : String(e)}`);
+      }
+      return;
+    }
     if (row.engine === 'ytdlp') {
       // Cookie：按页面 host 挑选 + 临时 cookiefile（yt-dlp 会回写，不能复用同一路径）
       let cookiesFile: string | undefined;
@@ -917,8 +1057,21 @@ class TaskManagerImpl {
       void (runner as Aria2Runner).run();
       return;
     }
-    // douyinApi/direct：变体直链走 DirectRunner（https 手动代理走 CONNECT 隧道）
+    // douyinApi/direct：变体直链优先走 Rust Worker（断点续传 / journal 恢复 / FFmpeg 后处理）；不可用时回退 Node DirectRunner
     const proxy = proxyFor(platform).clientProxy;
+    if (workerManager.isAvailable()) {
+      runner = new WorkerRunner(
+        row,
+        variant ?? { quality: row.variantQuality, url: row.variantUrl, ext: 'mp4', engine: 'direct' },
+        onUpdate,
+        onDone,
+        onError,
+        proxy
+      );
+      this.active.set(row.id, runner);
+      void (runner as WorkerRunner).run();
+      return;
+    }
     const connectionFactory = proxy ? createHttpsProxyConnectionFactory(proxy) : undefined;
     runner = new DirectRunner(
       row,
@@ -962,6 +1115,14 @@ class TaskManagerImpl {
   resume(id: string): void {
     const row = getDownloadTask(id);
     if (!row) return;
+    if (row.status === 'pending') {
+      // 等待中的任务可能因异常中断掉出内存队列，补回队列并继续调度
+      if (!this.active.has(id) && !this.queue.includes(id)) {
+        this.queue.push(id);
+        this.pump();
+      }
+      return;
+    }
     if (row.status === 'paused' || row.status === 'failed' || row.status === 'canceled') {
       const updated = updateDownloadTask(id, {
         status: 'pending',
@@ -1002,14 +1163,16 @@ class TaskManagerImpl {
     return clearFinishedTasks();
   }
 
-  /** 应用启动：把上次中断的 downloading 任务复位为 pending 重新入队（断点续传） */
+  /** 应用启动：把上次中断的 downloading 复位为 pending，并把所有 pending 任务重新补回队列（断点续传） */
   recoverOnBoot(): void {
-    for (const row of listDownloadTasks()) {
+    const rows = listDownloadTasks().sort((a, b) => a.createdAt - b.createdAt);
+    for (const row of rows) {
       if (row.status === 'downloading') {
         const updated = updateDownloadTask(row.id, { status: 'pending' });
-        if (updated) {
-          this.queue.push(row.id);
-        }
+        if (updated) emitTask(updated);
+        if (!this.queue.includes(row.id)) this.queue.push(row.id);
+      } else if (row.status === 'pending') {
+        if (!this.queue.includes(row.id)) this.queue.push(row.id);
       }
     }
     this.pump();

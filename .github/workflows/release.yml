@@ -1,0 +1,126 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Fetch adblock filter lists
+        run: node scripts/fetch-adblock-lists.cjs
+
+      - name: Fetch external tools (aria2 + ffmpeg)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path vendor/aria2, vendor/ffmpeg | Out-Null
+          $ProgressPreference = 'SilentlyContinue'
+          curl.exe -L --retry 3 -o "$env:RUNNER_TEMP\aria2.zip" "https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0-win-64bit-build1.zip"
+          Expand-Archive -Path "$env:RUNNER_TEMP\aria2.zip" -DestinationPath "$env:RUNNER_TEMP\aria2" -Force
+          $aria = Get-ChildItem "$env:RUNNER_TEMP\aria2" -Recurse -Filter aria2c.exe | Select-Object -First 1
+          Copy-Item $aria.FullName vendor/aria2/aria2c.exe -Force
+          curl.exe -L --retry 3 -o "$env:RUNNER_TEMP\ffmpeg.zip" "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+          Expand-Archive -Path "$env:RUNNER_TEMP\ffmpeg.zip" -DestinationPath "$env:RUNNER_TEMP\ffmpeg" -Force
+          $ff = Get-ChildItem "$env:RUNNER_TEMP\ffmpeg" -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          $fp = Get-ChildItem "$env:RUNNER_TEMP\ffmpeg" -Recurse -Filter ffprobe.exe | Select-Object -First 1
+          Copy-Item $ff.FullName vendor/ffmpeg/ffmpeg.exe -Force
+          Copy-Item $fp.FullName vendor/ffmpeg/ffprobe.exe -Force
+          Get-ChildItem vendor/aria2, vendor/ffmpeg | Select-Object FullName, Length
+
+      - name: Build Rust worker
+        run: cargo build --release --manifest-path worker/Cargo.toml
+
+      - name: Build app, typecheck and run tests
+        run: |
+          npm run typecheck
+          npm run build
+          npm test
+
+      - name: Package installers (core / offline / online)
+        run: npm run dist
+
+      - name: Sign Windows artifacts (optional, requires WIN_CERT_BASE64 secret)
+        if: ${{ env.WIN_CERT_BASE64 != '' }}
+        shell: pwsh
+        env:
+          WIN_CERT_BASE64: ${{ secrets.WIN_CERT_BASE64 }}
+          WIN_CERT_PASSWORD: ${{ secrets.WIN_CERT_PASSWORD }}
+          WIN_CERT_TIMESTAMP: http://timestamp.digicert.com
+        run: |
+          $certPath = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WIN_CERT_BASE64))
+          $signtool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin' -Recurse -Filter signtool.exe |
+            Where-Object { $_.FullName -match 'x64' } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw 'signtool.exe not found' }
+          $targets = Get-ChildItem release -File | Where-Object { $_.Extension -in '.exe', '.msi' }
+          foreach ($t in $targets) {
+            & $signtool.FullName sign /f $certPath /p $env:WIN_CERT_PASSWORD /fd sha256 /tr $env:WIN_CERT_TIMESTAMP /td sha256 $t.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Signing failed: $($t.Name)" }
+          }
+
+      - name: Generate SHA-256 checksums
+        run: node scripts/make-checksums.cjs
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: VideoBox-${{ github.ref_name }}-windows-x64
+          path: |
+            release/*.exe
+            release/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $version = $tag.TrimStart('v')
+          $core = "release\VideoBox-$version-win-x64-core.exe"
+          $prerelease = $version -match '-'
+          $files = @()
+          if (Test-Path "release\VideoBox-Setup-$version-online.exe") { $files += "release\VideoBox-Setup-$version-online.exe" }
+          if (Test-Path "release\VideoBox-Setup-$version-offline.exe") { $files += "release\VideoBox-Setup-$version-offline.exe" }
+          if (Test-Path $core) { $files += $core }
+          if (Test-Path "release\SHA256SUMS.txt") { $files += "release\SHA256SUMS.txt" }
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            $args = @('release', 'create', $tag, '--title', "VideoBox $tag", '--generate-notes')
+            if ($prerelease) { $args += '--prerelease' }
+            gh @args
+            if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
+          }
+          foreach ($f in $files) {
+            gh release upload $tag $f --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed: $f" }
+          }

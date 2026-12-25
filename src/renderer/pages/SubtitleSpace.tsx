@@ -306,7 +306,7 @@ export default function SubtitleSpace() {
   // ================= VIEW 1: PROJECT LIST =================
   if (!active) {
     return (
-      <div className="sg-container">
+      <div className="sg-container" style={{ paddingBottom: 104 }}>
         <div className="sg-space-head">
           <div>
             <h1 className="sg-title">{t('字幕编辑器 · 工作台', 'Subtitle NLE Studio')}</h1>
@@ -319,16 +319,17 @@ export default function SubtitleSpace() {
           </button>
         </div>
 
-        <div className="sg-glass" style={{ padding: 20 }}>
+        <div className="sg-glass sg-list-card" style={{ padding: 20 }}>
+          <div className="sg-list-scroll">
           {projects.length === 0 ? (
-            <Empty description="暂无字幕项目，点击右上角「新建项目」导入视频或字幕文件即可开始编辑" />
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无字幕项目，点击右上角「新建项目」导入视频或字幕文件即可开始编辑" />
           ) : (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 14 }}>
               {projects.map((p) => (
                 <div
                   key={p.id}
-                  className="sg-glass-subtle"
-                  style={{ padding: 16, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 12 }}
+                  className="sg-well sg-card-hover"
+                  style={{ padding: 16, borderRadius: 12, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 12 }}
                 >
                   <div onClick={() => setActive(p)} style={{ cursor: 'pointer' }}>
                     <div style={{ fontWeight: 650, fontSize: 15 }}>{p.title}</div>
@@ -355,6 +356,7 @@ export default function SubtitleSpace() {
               ))}
             </div>
           )}
+          </div>
         </div>
 
         <Modal
@@ -368,12 +370,12 @@ export default function SubtitleSpace() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div>
               <div style={{ fontSize: 12, color: 'var(--sg-text-2)', marginBottom: 4 }}>项目名称</div>
-              <Input placeholder="如：产品发布会_双语字幕" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} />
+              <Input allowClear placeholder="如：产品发布会_双语字幕" value={newTitle} onChange={(e) => setNewTitle(e.target.value)} />
             </div>
             <div>
               <div style={{ fontSize: 12, color: 'var(--sg-text-2)', marginBottom: 4 }}>视频 / 音频素材（可选）</div>
               <Space.Compact style={{ width: '100%' }}>
-                <Input value={newMedia} onChange={(e) => setNewMedia(e.target.value)} placeholder="选择本地 MP4 / MKV / MP3" />
+                <Input allowClear value={newMedia} onChange={(e) => setNewMedia(e.target.value)} placeholder="选择本地 MP4 / MKV / MP3" />
                 <Button
                   icon={<FolderOpenOutlined />}
                   onClick={async () => {
@@ -392,7 +394,7 @@ export default function SubtitleSpace() {
             <div>
               <div style={{ fontSize: 12, color: 'var(--sg-text-2)', marginBottom: 4 }}>导入已有字幕（SRT / VTT，可选）</div>
               <Space.Compact style={{ width: '100%' }}>
-                <Input value={newSubFile} onChange={(e) => setNewSubFile(e.target.value)} placeholder="留空可创建示例轨或自动识别" />
+                <Input allowClear value={newSubFile} onChange={(e) => setNewSubFile(e.target.value)} placeholder="留空可创建示例轨或自动识别" />
                 <Button
                   onClick={async () => {
                     const f = await window.videobox.chooseFiles({
@@ -421,7 +423,7 @@ export default function SubtitleSpace() {
 
   // ================= VIEW 2: FULL NLE SPATIAL SUBTITLE STUDIO =================
   return (
-    <div className="sg-container">
+    <div className="sg-container" style={{ paddingBottom: 104 }}>
       {/* Top NLE Toolbar */}
       <div className="sg-space-head" style={{ marginBottom: 12 }}>
         <Space wrap>
@@ -470,9 +472,9 @@ export default function SubtitleSpace() {
       </div>
 
       {/* Upper Split: Live Styled Preview + Bilingual Cue Editor */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(12, minmax(0, 1fr))', gap: 14, marginBottom: 14 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(12, minmax(0, 1fr))', gap: 14, marginBottom: 14, flex: '1 1 0', minHeight: 0 }}>
         {/* Left: Video Canvas + Live Subtitle Overlay + Style Controls */}
-        <div className="sg-glass" style={{ gridColumn: 'span 5', padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="sg-glass" style={{ gridColumn: 'span 5', padding: 14, display: 'flex', flexDirection: 'column', gap: 12, overflowY: 'auto' }}>
           <div
             style={{
               position: 'relative',
@@ -546,7 +548,7 @@ export default function SubtitleSpace() {
           </div>
 
           {/* Live Style Controls */}
-          <div className="sg-glass-subtle" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10, fontSize: 12 }}>
+          <div className="sg-well" style={{ padding: 12, borderRadius: 10, display: 'flex', flexDirection: 'column', gap: 10, fontSize: 12 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span>双语显示</span>
               <Switch
@@ -579,7 +581,7 @@ export default function SubtitleSpace() {
         </div>
 
         {/* Right: Editable Bilingual Cue List */}
-        <div className="sg-glass" style={{ gridColumn: 'span 7', padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div className="sg-glass sg-list-card" style={{ gridColumn: 'span 7', padding: 14, gap: 10 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontWeight: 600, fontSize: 13 }}>双语字幕轨</span>
             <Button
@@ -599,7 +601,7 @@ export default function SubtitleSpace() {
             </Button>
           </div>
 
-          <div style={{ maxHeight: 330, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div className="sg-list-scroll" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {active.cues.map((cue, idx) => {
               const dur = Math.max(0.2, cue.end - cue.start);
               const cps = Math.round(cue.text.length / dur);
@@ -611,9 +613,12 @@ export default function SubtitleSpace() {
                     setSelectedCueId(cue.id);
                     seekVideo(cue.start);
                   }}
-                  className="sg-glass-subtle"
+                  className="sg-well"
+                  data-vb-list-row="true"
                   style={{
                     padding: 10,
+                    borderRadius: 10,
+                    background: isSelected ? 'var(--sg-blue-soft)' : undefined,
                     borderColor: isSelected ? 'var(--sg-accent-border)' : undefined,
                     display: 'flex',
                     flexDirection: 'column',
@@ -700,7 +705,7 @@ export default function SubtitleSpace() {
           <span style={{ color: 'var(--sg-text-3)' }}>点击波形任意位置精准定位播放头</span>
         </div>
 
-        <div className="sg-well" style={{ padding: 8 }}>
+        <div className="sg-well" style={{ padding: 8, borderRadius: 10 }}>
           <canvas
             ref={waveCanvasRef}
             width={1160}

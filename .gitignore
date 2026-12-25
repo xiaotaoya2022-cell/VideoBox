@@ -2,6 +2,8 @@ node_modules/
 dist/
 out/
 release/
+release-installer-build/
+installer/payload/
 .v2c/
 .video_agent/
 .mimosa/
@@ -11,3 +13,10 @@ vendor/
 *.log
 .DS_Store
 .venv-whisper/
+
+# Rust build outputs
+worker/target/
+installer/native/target/
+release-online-build/
+adblock-lists/
+docs/v21-smoke/
