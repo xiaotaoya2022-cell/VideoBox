@@ -64,15 +64,8 @@ export default function WorkflowRail() {
       message.warning(t('该素材文件已不存在', 'Asset file is missing'));
       return;
     }
-    if (asset.mediaKind === 'video' || asset.mediaKind === 'audio') {
-      dispatchHandoff({ target: 'avtools', subTab: 'workbench', filePath: asset.localPath, title: asset.title });
-      return;
-    }
-    if (asset.mediaKind === 'text') {
-      dispatchHandoff({ target: 'copywriting', subTab: 'asr', title: asset.title, filePath: asset.localPath });
-      return;
-    }
-    navigate('assets');
+    // 统一跳到素材资产库并自动打开对应素材预览
+    dispatchHandoff({ target: 'assets', filePath: asset.localPath, title: asset.title });
   };
 
   if (collapsed) {

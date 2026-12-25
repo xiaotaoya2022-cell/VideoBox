@@ -709,7 +709,8 @@ class WorkerRunner {
         if (this.paused || this.canceled) return;
         this.cleanup();
         this.onError(ev.code || 'worker_error', ev.message || 'Worker 下载失败');
-      } else if (ev.event === 'canceled') {
+      } else if (ev.event === 'canceled' || ev.event === 'paused') {
+        // 暂停后任务由 TaskManager 释放并发槽位；恢复时会新建 Runner 重新监听，旧监听及时解绑
         this.cleanup();
       }
     });
@@ -1107,8 +1108,11 @@ class TaskManagerImpl {
     if (row.status === 'downloading') {
       const runner = this.active.get(id);
       if (runner) runner.pause();
+      // 释放并发槽位并让排队中的任务继续，否则暂停一个任务后队列会假装“卡住”
+      this.active.delete(id);
       const updated = updateDownloadTask(id, { status: 'paused' });
       if (updated) emitTask(updated);
+      this.pump();
     }
   }
 
@@ -1144,6 +1148,9 @@ class TaskManagerImpl {
     if (runner) {
       runner.cancel();
       this.active.delete(id);
+    } else if (row.status === 'paused' && workerManager.isAvailable()) {
+      // 暂停中的直链任务已从 active 释放，取消时仍需通知 Rust Worker 结束线程并清理 journal/.part
+      workerManager.cancel(id);
     }
     const updated = updateDownloadTask(id, { status: 'canceled' });
     if (updated) emitTask(updated);
@@ -1154,6 +1161,7 @@ class TaskManagerImpl {
     const row = getDownloadTask(id);
     if (!row) return;
     if (row.status === 'downloading') this.cancel(id);
+    else if (row.status === 'paused' && workerManager.isAvailable()) workerManager.cancel(id);
     this.queue = this.queue.filter((q) => q !== id);
     deleteDownloadTask(id);
     broadcast(IPC.taskUpdate, { ...row, id, removed: true } as DownloadTaskRow & { removed: boolean });

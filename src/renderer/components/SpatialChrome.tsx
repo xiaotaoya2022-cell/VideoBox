@@ -161,7 +161,7 @@ export function SpatialTopBar({ onOpenCmd }: { onOpenCmd: () => void }) {
       <div className="sg-brand" onClick={() => navigate('home')}>
         <img src={logoUrl} alt="VideoBox" className="sg-brand-logo" />
         <span className="sg-brand-name">VideoBox</span>
-        <span className="sg-version-pill vb-num">v2.1.2</span>
+        <span className="sg-version-pill vb-num">v2.1.3</span>
         <span className="sg-account-badge">
           <span className="sg-account-dot" />
           {t('本地 · 无账户', 'Local · No account')}
@@ -224,7 +224,7 @@ export function SpatialTopBar({ onOpenCmd }: { onOpenCmd: () => void }) {
                     </span>
                   ) : downloads.length > 0 ? (
                     <span className="sg-island-count">
-                      {downloads.length} {t('项资产', 'items')}
+                      {downloads.length} {t('项下载', 'downloads')}
                     </span>
                   ) : null
                 ) : totalActive > 0 ? (
@@ -233,7 +233,7 @@ export function SpatialTopBar({ onOpenCmd }: { onOpenCmd: () => void }) {
                   </span>
                 ) : (
                   <span className="sg-island-count">
-                    {downloads.length > 0 ? `${downloads.length} ${t('项资产', 'items')}` : ''}
+                    {downloads.length > 0 ? `${downloads.length} ${t('项下载', 'downloads')}` : ''}
                   </span>
                 )}
                 <span className="sg-island-chevron-wrap" aria-hidden="true">
@@ -946,10 +946,13 @@ export function SpatialCommandPalette({ open, onClose }: { open: boolean; onClos
       .filter((x) => x.s > 0);
     scored.sort((a, b) => {
       if (trimmed) return b.s - a.s;
+      // 空查询：先按工作流分组排序（采集→处理→产出→设置→动作），组内最近使用的排前，避免分组标题重复出现
+      const groupOrder: Record<PaletteCmd['group'], number> = { collect: 0, process: 1, produce: 2, settings: 3, action: 4 };
+      const gDiff = groupOrder[a.cmd.group] - groupOrder[b.cmd.group];
+      if (gDiff !== 0) return gDiff;
       const ra = recentIds.indexOf(a.cmd.id);
       const rb = recentIds.indexOf(b.cmd.id);
-      if (ra >= 0 || rb >= 0) return (ra < 0 ? 99 : ra) - (rb < 0 ? 99 : rb);
-      return 0;
+      return (ra < 0 ? 99 : ra) - (rb < 0 ? 99 : rb);
     });
     return scored.map((x) => x.cmd);
     // eslint-disable-next-line react-hooks/exhaustive-deps

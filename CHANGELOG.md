@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.1.3] - 2026-12-26
+- 修复素材资产库列表无法滚动：`.assets-space` 补全为受限高度的纵向 flex 容器，`.assets-grid` 独立滚动（不带动页头/筛选条/整页滚动），并加 `overscroll-behavior: contain`。
+- 修复素材类型误判：改为扩展名优先（`shared/assetKind.ts`），`.zip`/`.7z` 等直链文件不再因任务默认 `fileType='video'` 被标成视频并显示「提取文案 / 送字幕」；导出索引同步纠正类型，非音视频素材不再继承视频时长。
+- 修复列表卡片封面破图：封面加载失败自动回退到类型占位图标，远端封面加 `referrerPolicy="no-referrer"` 规避防盗链；占用空间为 0 时显示 `0 B`。
+- 修复最近素材入口：点击统一跳到素材资产库并自动打开预览，不再错误把文本素材送进 ASR；顶部胶囊「项资产」文案改为「项下载」。
+- 修复任务暂停后并发槽位不释放导致队列卡住：暂停立即释放槽位并继续调度下一任务；取消/移除暂停中的直链任务会通知 Rust Worker 结束线程并清理 journal。
+- 修复命令面板空搜索时最近使用排序打乱分组标题、导致分组头部重复出现的问题：改为先按采集→处理→产出→设置→动作分组，再按组内最近使用排序。
+- 素材库默认按创建时间倒序，编辑标签/备注不再导致卡片跳到最前。
+
 ## [2.1.2] - 2026-12-26
 - 修复安装后首次启动无窗口且手动再次打开报 `Error: db not initialized`：发布流水线未为 Electron 33 重建 `better-sqlite3` 原生模块（ABI 115 vs 130），导致 `initDb()` 抛错后主进程无窗口残留并占用单实例锁；`npm ci` 后新增 `electron-builder install-app-deps` 重建原生依赖，并开启 `npmRebuild: true` / `postinstall`。
 - 主进程启动增加兜底：启动阶段异常时弹出明确错误提示并退出，不再留下占用单实例锁的僵尸进程；`second-instance` 在初始化完成前排队，避免 `initDb` 之前调用 `getSettings()` 触发 `db not initialized`。

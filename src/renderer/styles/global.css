@@ -3908,3 +3908,53 @@ textarea.ant-input.sg-well-input:focus,
   outline-offset: -2px !important;
   border-radius: 10px;
 }
+
+/* ==========================================================================
+   2.1.3 · 素材库滚动容器修复 / 封面兜底 / 卡片布局
+   ========================================================================== */
+.assets-space {
+  flex: 1 1 0;
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.assets-space > .assets-head,
+.assets-space > .assets-stats,
+.assets-space > .assets-toolbar {
+  flex: none;
+}
+.assets-space > .vb-state {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+.assets-grid {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  align-content: start;
+  grid-auto-rows: max-content;
+  padding: 2px 8px 120px 2px;
+}
+.asset-card-cover > .asset-card-cover-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 400ms var(--vb-ease-out, ease);
+}
+.asset-card:hover .asset-card-cover > .asset-card-cover-img { transform: scale(1.035); }
+.asset-card-cover > .asset-card-placeholder { position: relative; z-index: 0; }
+.asset-card-cover > .asset-card-cover-img { z-index: 1; }
+.asset-card-cover > .asset-card-kind,
+.asset-card-cover > .asset-card-duration,
+.asset-card-cover > .asset-card-missing,
+.asset-card-cover > .asset-card-play,
+.asset-card-cover > .asset-card-check { z-index: 2; }

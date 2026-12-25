@@ -20,24 +20,16 @@ import {
   upsertAssetRow
 } from './db';
 import { getSettings } from './settings';
+import { classifyAssetMediaKind } from '../../shared/assetKind';
 
 function extOf(p: string): string {
   const e = path.extname(p || '').replace(/^\./, '').toLowerCase();
   return e || '';
 }
 
+/** 素材类型判定统一走 shared/assetKind（扩展名优先，fileType 兜底） */
 function mediaKindOf(fileType: string, ext: string): AssetRow['mediaKind'] {
-  const ft = (fileType || '').toLowerCase();
-  if (ft === 'video') return 'video';
-  if (ft === 'audio') return 'audio';
-  if (ft === 'image' || ft === 'cover') return 'image';
-  if (ft === 'text') return 'text';
-  if (ft === 'subtitle') return 'subtitle';
-  if (['mp4', 'mkv', 'mov', 'webm', 'flv', 'ts', 'm4v', 'avi'].includes(ext)) return 'video';
-  if (['mp3', 'm4a', 'wav', 'flac', 'aac', 'ogg'].includes(ext)) return 'audio';
-  if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif'].includes(ext)) return 'image';
-  if (['md', 'txt', 'json', 'srt', 'ass', 'vtt'].includes(ext)) return 'text';
-  return 'other';
+  return classifyAssetMediaKind(fileType, ext);
 }
 
 function parseMeta(row: DownloadTaskRow): {
@@ -151,7 +143,16 @@ export function listAssets(): AssetListResult {
     } catch {
       exists = false;
     }
-    return { ...r, exists };
+    const ext = extOf(r.localPath) || r.ext || '';
+    const mediaKind = mediaKindOf(r.fileType, ext);
+    return {
+      ...r,
+      ext: ext || null,
+      mediaKind,
+      // 非音视频素材不继承解析记录里的视频时长（如 zip 文件被错误带上视频时长）
+      durationSec: mediaKind === 'video' || mediaKind === 'audio' ? r.durationSec : null,
+      exists
+    };
   });
   const byPlatform = new Map<string, number>();
   const byTag = new Map<string, number>();
@@ -217,7 +218,7 @@ export function deleteAsset(id: string): boolean {
 
 export function exportAssets(ids?: string[]): { ok: boolean; path?: string; count: number; error?: string } {
   try {
-    const all = listAssetRows(2000);
+    const all = listAssetRows(5000);
     const wanted = ids && ids.length ? new Set(ids) : null;
     const items = all.filter((r) => !wanted || wanted.has(r.id));
     const dir = path.join(getSettings().downloadDir, 'exports');
@@ -228,24 +229,27 @@ export function exportAssets(ids?: string[]): { ok: boolean; path?: string; coun
       schema: 'videobox.asset-bundle/v1',
       exportedAt: new Date().toISOString(),
       count: items.length,
-      items: items.map((r) => ({
-        id: r.id,
-        title: r.title,
-        platform: r.platform,
-        uploader: r.uploader,
-        sourceUrl: r.sourceUrl,
-        mediaKind: r.mediaKind,
-        localPath: r.localPath,
-        ext: r.ext,
-        sizeBytes: r.sizeBytes,
-        width: r.width,
-        height: r.height,
-        durationSec: r.durationSec,
-        quality: r.quality,
-        tags: r.tags,
-        note: r.note,
-        createdAt: r.createdAt
-      }))
+      items: items.map((r) => {
+        const ext = extOf(r.localPath) || r.ext || '';
+        return {
+          id: r.id,
+          title: r.title,
+          platform: r.platform,
+          uploader: r.uploader,
+          sourceUrl: r.sourceUrl,
+          mediaKind: classifyAssetMediaKind(r.fileType, ext),
+          localPath: r.localPath,
+          ext: ext || null,
+          sizeBytes: r.sizeBytes,
+          width: r.width,
+          height: r.height,
+          durationSec: r.durationSec,
+          quality: r.quality,
+          tags: r.tags,
+          note: r.note,
+          createdAt: r.createdAt
+        };
+      })
     };
     fs.writeFileSync(outFile, JSON.stringify(payload, null, 2), 'utf-8');
     return { ok: true, path: outFile, count: items.length };

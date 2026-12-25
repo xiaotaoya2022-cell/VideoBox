@@ -886,7 +886,7 @@ function mapAsset(r: Record<string, unknown>): AssetRow {
 
 export function listAssetRows(limit = 500): AssetRow[] {
   const rows = getDb()
-    .prepare('SELECT * FROM asset ORDER BY updated_at DESC LIMIT ?')
+    .prepare('SELECT * FROM asset ORDER BY created_at DESC, updated_at DESC LIMIT ?')
     .all(limit) as Array<Record<string, unknown>>;
   return rows.map(mapAsset);
 }

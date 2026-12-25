@@ -50,14 +50,16 @@ function platformLabel(p: string | null): string {
     tiktok: 'TikTok',
     instagram: 'Instagram',
     x: 'X',
-    kuaishou: '快手'
+    kuaishou: '快手',
+    direct: '直链',
+    unknown: '未知来源'
   };
   return map[p.toLowerCase()] ?? p;
 }
 
 export default function AssetsSpace() {
   const { message } = AntApp.useApp();
-  const { dispatchHandoff, downloads } = useAppStore();
+  const { dispatchHandoff, downloads, handoff: crossHandoff, clearHandoff } = useAppStore();
   const [data, setData] = useState<AssetListResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -92,6 +94,16 @@ export default function AssetsSpace() {
   useEffect(() => {
     void load(true);
   }, [load]);
+
+  // 从工作流侧栏 / 其他页面带 filePath 跳转过来时自动打开对应素材预览
+  useEffect(() => {
+    if (!data || !crossHandoff || crossHandoff.target !== 'assets' || !crossHandoff.filePath) return;
+    const hit = data.items.find((a) => a.localPath === crossHandoff.filePath);
+    if (hit) {
+      setPreview(hit);
+      clearHandoff();
+    }
+  }, [data, crossHandoff, clearHandoff]);
 
   // 下载完成后素材库实时刷新
   const doneCount = useMemo(() => downloads.filter((d) => d.status === 'done').length, [downloads]);
@@ -279,7 +291,7 @@ export default function AssetsSpace() {
             <span className="assets-stat-label">文本</span>
           </div>
           <div className="assets-stat bytes">
-            <span className="assets-stat-value vb-num">{fmtBytes(stats.totalBytes)}</span>
+            <span className="assets-stat-value vb-num">{stats.totalBytes > 0 ? fmtBytes(stats.totalBytes) : '0 B'}</span>
             <span className="assets-stat-label">占用空间</span>
           </div>
         </div>
@@ -387,6 +399,12 @@ export default function AssetsSpace() {
           {filtered.map((a) => {
             const isSel = selected.has(a.id);
             const missing = a.exists === false;
+            const coverSrc =
+              (a.mediaKind === 'video' || a.mediaKind === 'image') && a.coverUrl
+                ? a.coverUrl
+                : a.mediaKind === 'image' && !missing
+                  ? vbMediaUrl(a.localPath)
+                  : '';
             return (
               <article key={a.id} className={`asset-card ${isSel ? 'selected' : ''} ${missing ? 'missing' : ''}`} data-vb-list-row="true">
                 <div
@@ -402,13 +420,20 @@ export default function AssetsSpace() {
                   }}
                   aria-label={`预览 ${a.title}`}
                 >
-                  {a.coverUrl && (a.mediaKind === 'video' || a.mediaKind === 'image') ? (
-                    <img src={a.coverUrl} alt="" loading="lazy" />
-                  ) : a.mediaKind === 'image' && a.exists !== false ? (
-                    <img src={vbMediaUrl(a.localPath)} alt="" loading="lazy" />
-                  ) : (
-                    <div className={`asset-card-placeholder kind-${a.mediaKind}`}>{kindIcon(a.mediaKind)}</div>
-                  )}
+                  <div className={`asset-card-placeholder kind-${a.mediaKind}`}>{kindIcon(a.mediaKind)}</div>
+                  {coverSrc ? (
+                    <img
+                      className="asset-card-cover-img"
+                      src={coverSrc}
+                      alt=""
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        // 远端封面失效/防盗链时回退到类型占位图标，不显示破图
+                        e.currentTarget.style.display = 'none';
+                      }}
+                    />
+                  ) : null}
                   <span className="asset-card-kind">{kindIcon(a.mediaKind)} {kindLabel(a.mediaKind)}</span>
                   {a.durationSec ? <span className="asset-card-duration vb-num">{Math.floor(a.durationSec / 60)}:{String(Math.floor(a.durationSec % 60)).padStart(2, '0')}</span> : null}
                   {missing && <span className="asset-card-missing">文件已不存在</span>}
@@ -454,6 +479,11 @@ export default function AssetsSpace() {
                       <>
                         <button type="button" onClick={() => handoff(a, 'imagetools')}>图片工具</button>
                         <button type="button" onClick={() => handoff(a, 'summary')}>AI 总结</button>
+                      </>
+                    ) : a.mediaKind === 'other' ? (
+                      <>
+                        <button type="button" disabled={missing} onClick={() => void window.videobox.openPath(a.localPath)}>用默认程序打开</button>
+                        <button type="button" disabled={missing} onClick={() => void window.videobox.showInFolder(a.localPath)}>打开所在文件夹</button>
                       </>
                     ) : (
                       <button type="button" onClick={() => setPreview(a)}>阅读全文</button>
