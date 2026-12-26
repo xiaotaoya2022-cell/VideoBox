@@ -5,6 +5,7 @@ import { app, BrowserWindow, dialog, ipcMain, net, protocol, screen } from 'elec
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { Readable } from 'stream';
 import { pathToFileURL } from 'url';
 import { initDb, closeDb, listDownloadTasks } from './services/db';
 import { backfillAssets } from './services/assets';
@@ -186,7 +187,33 @@ if (!gotLock) {
         return null;
       }
     });
-    // 安全本地媒体流协议（支持 Range 播放与本地图片/截帧预览）
+    // 安全本地媒体流协议（完整支持 HTTP Range / 206，视频预览拖拽进度条定位不再失效）
+    const MEDIA_MIME: Record<string, string> = {
+      '.mp4': 'video/mp4',
+      '.m4v': 'video/mp4',
+      '.mov': 'video/quicktime',
+      '.webm': 'video/webm',
+      '.mkv': 'video/x-matroska',
+      '.ts': 'video/mp2t',
+      '.avi': 'video/x-msvideo',
+      '.flv': 'video/x-flv',
+      '.mp3': 'audio/mpeg',
+      '.m4a': 'audio/mp4',
+      '.aac': 'audio/aac',
+      '.wav': 'audio/wav',
+      '.flac': 'audio/flac',
+      '.ogg': 'audio/ogg',
+      '.opus': 'audio/ogg; codecs=opus',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.png': 'image/png',
+      '.webp': 'image/webp',
+      '.gif': 'image/gif',
+      '.bmp': 'image/bmp',
+      '.svg': 'image/svg+xml',
+      '.txt': 'text/plain; charset=utf-8',
+      '.md': 'text/markdown; charset=utf-8'
+    };
     protocol.handle('vbmedia', (request) => {
       try {
         const u = new URL(request.url);
@@ -196,9 +223,54 @@ if (!gotLock) {
         if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
           return new Response('Not found', { status: 404 });
         }
-        return net.fetch(pathToFileURL(abs).toString(), {
-          headers: request.headers
-        });
+        const stat = fs.statSync(abs);
+        const size = stat.size;
+        const mime = MEDIA_MIME[path.extname(abs).toLowerCase()] || 'application/octet-stream';
+        const rangeHeader = request.headers.get('range') || request.headers.get('Range');
+        const baseHeaders: Record<string, string> = {
+          'Content-Type': mime,
+          'Accept-Ranges': 'bytes',
+          'Cache-Control': 'no-store'
+        };
+        if (rangeHeader) {
+          const m = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+          if (!m || (m[1] === '' && m[2] === '')) {
+            return new Response(null, {
+              status: 416,
+              headers: { ...baseHeaders, 'Content-Range': `bytes */${size}` }
+            });
+          }
+          let start: number;
+          let end: number;
+          if (m[1] === '') {
+            // 后缀范围：bytes=-N（最后 N 字节）
+            const suffix = Number(m[2]);
+            start = Math.max(0, size - suffix);
+            end = size - 1;
+          } else {
+            start = Number(m[1]);
+            end = m[2] === '' ? size - 1 : Math.min(Number(m[2]), size - 1);
+          }
+          if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= size) {
+            return new Response(null, {
+              status: 416,
+              headers: { ...baseHeaders, 'Content-Range': `bytes */${size}` }
+            });
+          }
+          const length = end - start + 1;
+          const headers: Record<string, string> = {
+            ...baseHeaders,
+            'Content-Range': `bytes ${start}-${end}/${size}`,
+            'Content-Length': String(length)
+          };
+          if (request.method === 'HEAD') return new Response(null, { status: 206, headers });
+          const stream = fs.createReadStream(abs, { start, end });
+          return new Response(Readable.toWeb(stream) as unknown as ReadableStream, { status: 206, headers });
+        }
+        const headers: Record<string, string> = { ...baseHeaders, 'Content-Length': String(size) };
+        if (request.method === 'HEAD') return new Response(null, { status: 200, headers });
+        const stream = fs.createReadStream(abs);
+        return new Response(Readable.toWeb(stream) as unknown as ReadableStream, { status: 200, headers });
       } catch {
         return new Response('Bad request', { status: 400 });
       }

@@ -380,7 +380,7 @@ export default function HomeSpace() {
                   onChange={(e) => updateText(e.target.value)}
                   onClear={() => updateText('')}
                   onPressEnter={handleSmartSubmit}
-                  style={{ flex: 1, height: 46 }}
+                  style={{ flex: 1, height: 44, minWidth: 0 }}
                 />
                 <button
                   className="sg-primary-btn vb-edge-flow"
@@ -391,7 +391,7 @@ export default function HomeSpace() {
                     handleSmartSubmit();
                     if (hasInput) triggerParseShockwave(e.currentTarget);
                   }}
-                  style={{ height: 46, padding: '0 24px', whiteSpace: 'nowrap', borderRadius: 12, fontSize: 14 }}
+                  style={{ height: 44, padding: '0 22px', whiteSpace: 'nowrap', borderRadius: 11, fontSize: 14 }}
                 >
                   {t('解析', 'Parse')}
                 </button>

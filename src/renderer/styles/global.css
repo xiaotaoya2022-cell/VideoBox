@@ -219,10 +219,11 @@ body {
   width: 0;
   height: 0;
   border-radius: 11px;
-  background: linear-gradient(90deg, rgba(37, 99, 235, 0.1) 0%, rgba(59, 130, 246, 0.032) 100%);
+  background: linear-gradient(90deg, rgba(37, 99, 235, 0.115) 0%, rgba(59, 130, 246, 0.062) 100%);
   box-shadow:
+    inset 0 0 0 1.5px rgba(37, 99, 235, 0.34),
     inset 3px 0 0 #2563eb,
-    0 2px 10px rgba(37, 99, 235, 0.07);
+    0 2px 10px rgba(37, 99, 235, 0.08);
   pointer-events: none;
   opacity: 0;
   /* 位于页面内容之上、但低于底部 Dock(45) 与顶栏(60)，永不压住全局 chrome */
@@ -237,8 +238,9 @@ body {
 }
 
 :root[data-vb-theme='dark'] .vb-list-cursor {
-  background: linear-gradient(90deg, rgba(96, 165, 250, 0.16) 0%, rgba(59, 130, 246, 0.05) 100%);
+  background: linear-gradient(90deg, rgba(96, 165, 250, 0.17) 0%, rgba(59, 130, 246, 0.075) 100%);
   box-shadow:
+    inset 0 0 0 1.5px rgba(96, 165, 250, 0.42),
     inset 3px 0 0 #60a5fa,
     0 2px 12px rgba(37, 99, 235, 0.14);
 }
@@ -3288,7 +3290,8 @@ textarea.ant-input.sg-well-input:focus,
    ========================================================================== */
 .sg-body {
   position: relative;
-  z-index: 10;
+  /* z-index 留在 auto：让侧栏可抬到 Dock 底部毛玻璃之上，主舞台仍由自身 z-index 10 控制 */
+  z-index: auto;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -3302,6 +3305,8 @@ textarea.ant-input.sg-well-input:focus,
 
 /* ---------- 常驻工作流侧栏 ---------- */
 .sg-workflow-rail {
+  position: relative;
+  z-index: 41;
   flex: none;
   width: 192px;
   margin: 14px 0 88px 14px;
@@ -3313,7 +3318,7 @@ textarea.ant-input.sg-well-input:focus,
   background: var(--sg-surface);
   border: 1px solid var(--sg-border);
   box-shadow: var(--sg-rim), var(--sg-shadow);
-  overflow: hidden auto;
+  overflow: hidden;
   scrollbar-width: thin;
   transition: width 220ms var(--vb-ease-out, cubic-bezier(0.22, 1, 0.36, 1)), padding 220ms var(--vb-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
   animation: rail-in 320ms var(--vb-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
@@ -3439,7 +3444,8 @@ textarea.ant-input.sg-well-input:focus,
 .sg-rail-phase-dot.active { background: var(--sg-accent-soft); color: var(--phase-accent, var(--sg-accent)); border-color: var(--sg-accent-border, var(--sg-border-soft)); }
 
 .sg-rail-section { display: flex; flex-direction: column; gap: 3px; padding-top: 8px; border-top: 1px solid var(--sg-border-soft); }
-.sg-rail-section.grow { flex: 1; min-height: 0; }
+.sg-rail-section.grow { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; padding-right: 2px; }
+.sg-rail-section.grow > .sg-rail-section-title { position: sticky; top: 0; z-index: 1; background: var(--sg-surface); }
 .sg-rail-section-title {
   display: flex;
   align-items: center;
@@ -3959,3 +3965,317 @@ textarea.ant-input.sg-well-input:focus,
 .asset-card-cover > .asset-card-missing,
 .asset-card-cover > .asset-card-play,
 .asset-card-cover > .asset-card-check { z-index: 2; }
+
+/* ==========================================================================
+   v2.2 交互与界面精修
+   ========================================================================== */
+
+/* ---------- Dock 底部无色毛玻璃渐隐：窗口缩小时内容不再与 Dock 相互遮挡 ---------- */
+.sg-dock-scrim {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: clamp(96px, 15vh, 136px);
+  z-index: 35;
+  pointer-events: none;
+  background: linear-gradient(
+    to top,
+    var(--sg-bg) 0%,
+    color-mix(in srgb, var(--sg-bg) 78%, transparent) 38%,
+    color-mix(in srgb, var(--sg-bg) 28%, transparent) 72%,
+    transparent 100%
+  );
+  -webkit-backdrop-filter: blur(18px) saturate(0);
+  backdrop-filter: blur(18px) saturate(0);
+  -webkit-mask-image: linear-gradient(to top, #000 0%, #000 42%, transparent 100%);
+  mask-image: linear-gradient(to top, #000 0%, #000 42%, transparent 100%);
+}
+
+/* ---------- 统一的单层输入胶囊：聚焦蓝框只出现在输入框外边界，不再嵌套双边框 ---------- */
+.sg-beam-wrap {
+  border-radius: 16px;
+  border-color: var(--sg-border-strong, var(--sg-border));
+  background: var(--sg-surface);
+}
+.sg-beam-wrap:focus-within {
+  border-color: var(--sg-accent);
+  box-shadow: 0 0 0 3px var(--sg-accent-soft), var(--sg-rim), var(--sg-shadow);
+}
+.sg-beam-wrap .sg-beam-inner {
+  padding: 7px !important;
+  border-radius: 15px;
+}
+.sg-beam-wrap .ant-input-affix-wrapper,
+.sg-beam-wrap .ant-input-affix-wrapper:hover,
+.sg-beam-wrap .ant-input-affix-wrapper-focused,
+.sg-beam-wrap .ant-input-affix-wrapper:focus-within {
+  border: 0 !important;
+  border-radius: 11px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  outline: none !important;
+  padding-inline: 10px 4px !important;
+  display: inline-flex;
+  align-items: center;
+}
+.sg-beam-wrap .ant-input,
+.sg-beam-wrap .ant-input:hover,
+.sg-beam-wrap .ant-input:focus {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  outline: none !important;
+  font-size: 14px;
+}
+.sg-beam-wrap .ant-input-prefix {
+  margin-inline-end: 8px;
+}
+.sg-beam-wrap .ant-input-clear-icon {
+  color: var(--sg-text-3);
+  font-size: 12px;
+}
+.sg-beam-wrap .vb-edge-flow {
+  border-radius: 11px !important;
+  flex: none;
+}
+
+/* ---------- 设置页统一栏宽（参考 Magpie / WinUI Fluent 的居中固定内容列） ---------- */
+.sg-settings-scroll > * {
+  width: min(1120px, 100%);
+  max-width: min(1120px, 100%);
+  margin-left: auto;
+  margin-right: auto;
+  box-sizing: border-box;
+}
+
+/* ---------- 提示词列表：安静的列表行而非大块嵌套卡片 ---------- */
+.vb-prompt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.vb-prompt-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 13px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--sg-border-soft);
+  background: var(--sg-surface);
+  transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+}
+.vb-prompt-row:hover {
+  border-color: var(--sg-accent-border);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.045);
+}
+.vb-prompt-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 5px; }
+.vb-prompt-head { display: flex; align-items: center; gap: 8px; }
+.vb-prompt-name { font-weight: 650; font-size: 13.5px; color: var(--sg-text-1); }
+.vb-prompt-desc { font-size: 12.5px; color: var(--sg-text-2); }
+.vb-prompt-preview {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--sg-text-3);
+  white-space: pre-wrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.vb-prompt-actions { flex: none; display: flex; gap: 6px; align-items: center; }
+.vb-empty-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 190px;
+  border-radius: 12px;
+  border: 1px dashed var(--sg-border);
+  color: var(--sg-text-3);
+  font-size: 12.5px;
+}
+
+/* ---------- 更新日志：最新一条展开，历史折叠，防止无限拉长页面 ---------- */
+.vb-changelog { display: flex; flex-direction: column; gap: 8px; }
+.vb-changelog-row {
+  border-radius: 12px;
+  border: 1px solid var(--sg-border-soft);
+  background: var(--sg-surface);
+  overflow: hidden;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+.vb-changelog-row.latest { border-color: var(--sg-accent-border); box-shadow: 0 4px 14px rgba(37, 99, 235, 0.06); }
+.vb-changelog-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 13px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  color: var(--sg-text-1);
+}
+.vb-changelog-head:hover { background: var(--sg-glass-subtle); }
+.vb-changelog-chevron { margin-left: auto; display: inline-flex; color: var(--sg-text-3); transition: transform 180ms var(--vb-ease-out, ease); }
+.vb-changelog-row.open .vb-changelog-chevron { transform: rotate(90deg); }
+.vb-changelog-title { font-weight: 650; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vb-changelog-body { padding: 0 14px 13px; }
+.vb-changelog-body ul { margin: 0 0 0 18px; padding: 0; font-size: 12.5px; line-height: 1.72; color: var(--sg-text-2); }
+.vb-changelog-more {
+  margin-top: 6px;
+  border: none;
+  background: transparent;
+  color: var(--sg-accent);
+  font-size: 12px;
+  padding: 2px 0;
+  cursor: pointer;
+}
+.vb-changelog-all {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
+/* ---------- 诊断扫描过渡 ---------- */
+@keyframes vb-diag-sheen {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(220%); }
+}
+@keyframes vb-diag-pulse {
+  0%, 100% { opacity: 0.58; }
+  50% { opacity: 1; }
+}
+.vb-diag-progress {
+  position: relative;
+  height: 2px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--sg-border-soft);
+}
+.vb-diag-progress::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 46%;
+  background: linear-gradient(90deg, transparent, var(--sg-accent), transparent);
+  animation: vb-diag-sheen 1.05s ease-in-out infinite;
+}
+.vb-diag-phase { font-size: 12px; color: var(--sg-text-2); display: flex; align-items: center; gap: 7px; }
+.vb-diag-row {
+  position: relative;
+  overflow: hidden;
+  padding: 11px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--sg-border-soft);
+  background: var(--sg-surface);
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+.vb-diag-row + .vb-diag-row { margin-top: 8px; }
+.vb-diag-row:hover { border-color: var(--sg-border); }
+.vb-diag-row.is-busy { border-color: var(--sg-border-soft); pointer-events: none; }
+.vb-diag-row.is-busy > * { opacity: 0.55; animation: vb-diag-pulse 1.2s ease-in-out infinite; }
+.vb-diag-row.is-busy::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 38%;
+  background: linear-gradient(90deg, transparent, rgba(37, 99, 235, 0.09), transparent);
+  animation: vb-diag-sheen 1.15s ease-in-out infinite;
+  pointer-events: none;
+}
+.vb-diag-reveal .vb-diag-row {
+  animation: vb-rise-in 300ms var(--vb-ease-out, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+.vb-diag-reveal .vb-diag-row:nth-child(2) { animation-delay: 28ms; }
+.vb-diag-reveal .vb-diag-row:nth-child(3) { animation-delay: 56ms; }
+.vb-diag-reveal .vb-diag-row:nth-child(4) { animation-delay: 84ms; }
+.vb-diag-reveal .vb-diag-row:nth-child(5) { animation-delay: 112ms; }
+.vb-diag-reveal .vb-diag-row:nth-child(6) { animation-delay: 140ms; }
+.vb-diag-reveal .vb-diag-row:nth-child(7) { animation-delay: 168ms; }
+.vb-diag-main { min-width: 0; flex: 1; }
+.vb-diag-title { font-weight: 600; font-size: 13.5px; display: flex; align-items: center; gap: 8px; }
+.vb-diag-detail { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 11.5px; color: var(--sg-text-3); margin-top: 2px; word-break: break-all; }
+.vb-diag-hint { font-size: 12px; color: var(--sg-text-2); margin-top: 3px; line-height: 1.55; }
+.vb-diag-hint.warn { color: var(--sg-warn); }
+.vb-diag-side { flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+
+/* ---------- 反馈弹窗（应用内提交 GitHub Issue） ---------- */
+.vb-feedback-form { display: flex; flex-direction: column; gap: 12px; }
+.vb-feedback-note { font-size: 12px; line-height: 1.65; color: var(--sg-text-2); }
+.vb-feedback-preview {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 11.5px;
+  line-height: 1.6;
+  background: var(--sg-well);
+  border: 1px solid var(--sg-border-soft);
+  border-radius: 10px;
+  padding: 10px 12px;
+  max-height: 190px;
+  overflow: auto;
+  white-space: pre-wrap;
+  color: var(--sg-text-2);
+}
+.vb-feedback-token-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--sg-well);
+  border: 1px solid var(--sg-border-soft);
+}
+.vb-feedback-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; padding-top: 4px; }
+
+/* ---------- 批量下载设置弹窗 ---------- */
+.vb-batch-modal .ant-modal-body { max-height: min(68vh, 720px); overflow-y: auto; overflow-x: hidden; padding-right: 4px; }
+.vb-batch-policy {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--sg-well);
+  border: 1px solid var(--sg-border-soft);
+}
+.vb-batch-extras { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.vb-batch-list { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.vb-batch-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--sg-border-soft);
+  background: var(--sg-surface);
+}
+.vb-batch-thumb {
+  flex: none;
+  width: 56px;
+  height: 36px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--sg-well);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--sg-text-3);
+  font-size: 11px;
+}
+.vb-batch-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.vb-batch-meta { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.vb-batch-title { font-size: 12.5px; font-weight: 550; color: var(--sg-text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vb-batch-sub { font-size: 11px; color: var(--sg-text-3); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.vb-batch-control { flex: none; display: flex; align-items: center; gap: 8px; }
+.vb-batch-hint { font-size: 11.5px; color: var(--sg-text-2); white-space: nowrap; }
+.vb-batch-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; flex-wrap: wrap; }

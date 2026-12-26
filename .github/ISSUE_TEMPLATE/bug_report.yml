@@ -1,0 +1,53 @@
+name: 问题反馈 / Bug Report
+description: 反馈解析、下载、预览、界面或环境相关的问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请尽量说明**期望结果**与**实际结果**。若能从「设置 → 关于与诊断 → 生成脱敏诊断包」导出 zip，请直接拖入下方附件（已去除 Token / Cookie / 签名参数）。
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 问题描述
+      description: 实际发生了什么？如果没有标题栏/按钮无响应，请说明所在页面与操作步骤。
+      placeholder: 例如：在下载列表点击视频预览，拖动进度条后松手，时间跳回 0:00。
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开 …
+        2. 点击 …
+        3. 结果 …
+  - type: input
+    id: version
+    attributes:
+      label: VideoBox 版本
+      placeholder: 例如 v2.2.0（设置 → 关于与诊断中可查看）
+  - type: dropdown
+    id: os
+    attributes:
+      label: 操作系统
+      options:
+        - Windows 11
+        - Windows 10
+        - 其他（请备注）
+  - type: textarea
+    id: logs
+    attributes:
+      label: 报错或日志
+      description: 可粘贴关键报错文本，或在此上传脱敏诊断包 zip。
+      render: text
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已搜索已有 Issue，确认不是重复反馈
+          required: true
+        - label: 我确认已移除截图/日志中的个人隐私与密钥信息
+          required: true

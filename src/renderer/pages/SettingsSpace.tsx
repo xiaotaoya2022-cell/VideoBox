@@ -43,7 +43,12 @@ import {
   BugOutlined,
   FileTextOutlined,
   ClearOutlined,
-  CloudDownloadOutlined
+  CloudDownloadOutlined,
+  CopyOutlined,
+  DownOutlined,
+  GithubOutlined,
+  InfoCircleOutlined,
+  ToolOutlined
 } from '@ant-design/icons';
 import {
   DEFAULT_NAMING_TEMPLATE,
@@ -65,6 +70,7 @@ import { DEFAULT_DOCK_CONFIG, useAppStore } from '../theme';
 import { SPACE_META } from '../components/SpatialChrome';
 import ShortcutRecorder from '../components/ShortcutRecorder';
 import logoUrl from '../assets/logo.png';
+import { copyText } from '../utils/clipboard';
 
 type SetTab = 'download' | 'network' | 'providers' | 'prompts' | 'cookies' | 'shortcuts' | 'menu' | 'privacy' | 'about';
 
@@ -157,6 +163,27 @@ export default function SettingsSpace() {
   const [privacyBusy, setPrivacyBusy] = useState('');
   const [changelog, setChangelog] = useState<ChangelogEntry[]>([]);
   const [bundleBusy, setBundleBusy] = useState(false);
+  // 诊断扫描过渡 & 一键修复
+  const [diagBusy, setDiagBusy] = useState(false);
+  const [diagPhase, setDiagPhase] = useState('');
+  const [diagRevealKey, setDiagRevealKey] = useState(0);
+  const [repairingKey, setRepairingKey] = useState('');
+  const [repairDetail, setRepairDetail] = useState('');
+  // 反馈弹窗（预填 / GitHub Token 直接提交）
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [feedbackBusy, setFeedbackBusy] = useState(false);
+  const [feedbackTitle, setFeedbackTitle] = useState('');
+  const [feedbackDesc, setFeedbackDesc] = useState('');
+  const [feedbackBody, setFeedbackBody] = useState('');
+  const [feedbackBodyTouched, setFeedbackBodyTouched] = useState(false);
+  const [feedbackOpenUrl, setFeedbackOpenUrl] = useState('');
+  const [feedbackResult, setFeedbackResult] = useState<{ url?: string; number?: number } | null>(null);
+  const [feedbackTokenInput, setFeedbackTokenInput] = useState('');
+  const [feedbackTokenSaving, setFeedbackTokenSaving] = useState(false);
+  // 更新日志折叠
+  const [changelogOpen, setChangelogOpen] = useState<Record<string, boolean>>({});
+  const [changelogMoreItems, setChangelogMoreItems] = useState<Record<string, boolean>>({});
+  const [changelogShowAll, setChangelogShowAll] = useState(false);
 
   // Bridge info
   const [bridgeInfo, setBridgeInfo] = useState<{ token: string; port: number; url: string } | null>(null);
@@ -182,6 +209,39 @@ export default function SettingsSpace() {
     if (tab !== 'about') return;
     void window.videobox.appChangelog().then(setChangelog).catch(() => undefined);
   }, [tab]);
+
+  // 更新日志默认只展开最新一版，其余折叠
+  useEffect(() => {
+    if (changelog.length === 0) return;
+    setChangelogOpen((prev) => {
+      if (Object.keys(prev).length > 0) return prev;
+      return { [changelog[0].version]: true };
+    });
+  }, [changelog]);
+
+  // 反馈弹窗：标题/描述变化时自动刷新后台生成的正文预览（用户手动改过正文后不再覆盖）
+  useEffect(() => {
+    if (!feedbackOpen || feedbackBodyTouched) return;
+    let alive = true;
+    const timer = setTimeout(() => {
+      void window.videobox
+        .issueTemplate({
+          title: feedbackTitle.trim() || undefined,
+          description: feedbackDesc.trim() || undefined,
+          page: 'settings-about'
+        })
+        .then((r) => {
+          if (!alive || !r.ok) return;
+          if (r.body !== undefined) setFeedbackBody(r.body);
+          if (r.url) setFeedbackOpenUrl(r.url);
+        })
+        .catch(() => undefined);
+    }, 260);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [feedbackOpen, feedbackTitle, feedbackDesc, feedbackBodyTouched]);
 
   useEffect(() => {
     if (settings) setDraft(structuredClone(settings));
@@ -308,6 +368,132 @@ export default function SettingsSpace() {
     }
   }
 
+  // ---------- 诊断扫描：至少展示 760ms 的过程动效，避免点一下瞬间出结果显得卡顿 ----------
+  const runDiag = async (): Promise<void> => {
+    if (diagBusy) return;
+    setDiagBusy(true);
+    setRepairDetail('');
+    const phases = ['检测 yt-dlp 解析内核…', '检测 FFmpeg / Aria2 媒体引擎…', '探测本地抖音解析服务…', '检查扩展桥与网络代理…'];
+    let idx = 0;
+    setDiagPhase(phases[0]);
+    const timer = setInterval(() => {
+      idx = (idx + 1) % phases.length;
+      setDiagPhase(phases[idx]);
+    }, 340);
+    try {
+      await Promise.all([refreshDiag(), new Promise((resolve) => setTimeout(resolve, 760))]);
+    } finally {
+      clearInterval(timer);
+      setDiagBusy(false);
+      setDiagPhase('');
+      setDiagRevealKey((k) => k + 1);
+    }
+  };
+
+  // ---------- 一键修复环境（yt-dlp 安装到 userData/runtime/ytdlp-env，即时生效） ----------
+  const repairEnv = async (key: string): Promise<void> => {
+    if (repairingKey) return;
+    setRepairingKey(key);
+    setRepairDetail(key === 'venv' ? '正在准备安装 yt-dlp…' : '正在重新检测…');
+    const off = window.videobox.onEnvRepairProgress((p) => {
+      if (p.key === key && p.detail) setRepairDetail(p.detail);
+    });
+    try {
+      const r = await window.videobox.repairEnvironment({ key });
+      if (r.ok) {
+        message.success(r.message || '环境修复完成', 4);
+        await refreshDiag();
+        setDiagRevealKey((k) => k + 1);
+      } else {
+        message.error(r.error || '修复失败', 6);
+        setRepairDetail(r.error || '修复失败');
+        if (r.log) console.warn('[envRepair]', r.log);
+      }
+    } catch (e) {
+      message.error(`修复失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      off();
+      setRepairingKey('');
+      setRepairDetail('');
+    }
+  };
+
+  // ---------- GitHub Issue 反馈弹窗 ----------
+  const openFeedbackModal = async (): Promise<void> => {
+    setFeedbackOpen(true);
+    setFeedbackResult(null);
+    setFeedbackTitle('');
+    setFeedbackDesc('');
+    setFeedbackBody('');
+    setFeedbackOpenUrl('');
+    setFeedbackBodyTouched(false);
+    try {
+      const r = await window.videobox.issueTemplate({ page: 'settings-about' });
+      if (r.ok) {
+        setFeedbackTitle(r.title || '');
+        setFeedbackBody(r.body || '');
+        setFeedbackOpenUrl(r.url || '');
+      }
+    } catch {
+      // 用户仍可手写标题与正文
+    }
+  };
+
+  const saveFeedbackToken = async (clear = false): Promise<void> => {
+    const val = clear ? '' : feedbackTokenInput.trim();
+    if (!clear && !val) {
+      message.warning('请先粘贴 GitHub Token');
+      return;
+    }
+    setFeedbackTokenSaving(true);
+    try {
+      await window.videobox.setSettings({ githubFeedbackToken: val });
+      await refreshSettings();
+      if (draft) setDraft({ ...draft, githubFeedbackToken: val });
+      setFeedbackTokenInput('');
+      message.success(clear ? '已清除 GitHub Feedback Token' : 'GitHub Token 已加密保存（仅本机可用）');
+    } catch (e) {
+      message.error(`保存 Token 失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setFeedbackTokenSaving(false);
+    }
+  };
+
+  const openGithubPrefill = async (): Promise<void> => {
+    const r = await window.videobox.openIssuePage({ title: feedbackTitle, body: feedbackBody });
+    if (!r.ok) {
+      void copyText(feedbackBody);
+      message.warning(`系统浏览器打开失败（${r.error || '未知原因'}），已复制正文，可手动前往 GitHub 新建 Issue 粘贴`);
+    } else {
+      message.success('已在浏览器打开 GitHub 新建 Issue 页面');
+    }
+  };
+
+  const submitFeedbackDirect = async (): Promise<void> => {
+    if (!feedbackTitle.trim()) {
+      message.warning('请填写问题标题');
+      return;
+    }
+    if (!settings?.githubFeedbackToken?.trim()) {
+      message.warning('尚未配置 GitHub Token：可直接「打开 GitHub 预填页」提交，或在下方粘贴 Token 后直接提交');
+      return;
+    }
+    setFeedbackBusy(true);
+    try {
+      const r = await window.videobox.submitIssue({ title: feedbackTitle, body: feedbackBody });
+      if (r.ok) {
+        setFeedbackResult({ url: r.url, number: r.number });
+        message.success(`已直接提交到 GitHub${r.number ? ` #${r.number}` : ''}`, 4);
+      } else {
+        message.error(r.error || '提交失败', 6);
+      }
+    } catch (e) {
+      message.error(`提交失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setFeedbackBusy(false);
+    }
+  };
+
   return (
     <div className="sg-container">
       <div className="sg-space-head">
@@ -344,7 +530,7 @@ export default function SettingsSpace() {
         </div>
       </div>
 
-      <div className="sg-panel sg-panel--scroll">
+      <div className="sg-panel sg-panel--scroll sg-settings-scroll">
       {/* ================= TAB 1: 下载与命名 ================= */}
       {tab === 'download' && (
         <div style={{ maxWidth: 'min(1120px, 100%)', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -975,7 +1161,7 @@ export default function SettingsSpace() {
 
       {/* ================= TAB 4: 总结提示词 ================= */}
       {tab === 'prompts' && (
-        <div className="sg-glass" style={{ maxWidth: 'min(1120px, 100%)', margin: '0 auto', padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div className="sg-glass" style={{ width: '100%', padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
             <div className="sg-subtabs">
               <button className={`sg-subtab ${promptScope === 'system' ? 'active' : ''}`} onClick={() => setPromptScope('system')}>
@@ -993,39 +1179,46 @@ export default function SettingsSpace() {
             </button>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {prompts
-              .filter((p) => (promptScope === 'system' ? p.isSystem : !p.isSystem))
-              .map((p) => (
-                <div key={p.id} className="sg-well" data-vb-list-row="true" style={{ padding: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
-                  <div style={{ flex: 1 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span style={{ fontWeight: 650, fontSize: 14 }}>{p.name}</span>
-                      {p.isDefault && <Tag color="cyan">默认</Tag>}
+          <div className="vb-prompt-list">
+            {prompts.filter((p) => (promptScope === 'system' ? p.isSystem : !p.isSystem)).length === 0 ? (
+              <div className="vb-empty-panel">
+                <FileTextOutlined style={{ fontSize: 22, opacity: 0.55 }} />
+                <span>还没有自定义提示词</span>
+                <span style={{ fontSize: 11.5 }}>点击右上角「新建自定义提示词」，保存后可在 AI 总结中选择使用</span>
+              </div>
+            ) : (
+              prompts
+                .filter((p) => (promptScope === 'system' ? p.isSystem : !p.isSystem))
+                .map((p) => (
+                  <div key={p.id} className="vb-prompt-row" data-vb-list-row="true">
+                    <div className="vb-prompt-main">
+                      <div className="vb-prompt-head">
+                        <FileTextOutlined style={{ fontSize: 13, color: 'var(--sg-accent)' }} />
+                        <span className="vb-prompt-name">{p.name}</span>
+                        {p.isDefault && <Tag color="cyan" style={{ margin: 0 }}>默认</Tag>}
+                      </div>
+                      {p.description && <div className="vb-prompt-desc">{p.description}</div>}
+                      <div className="vb-prompt-preview">{p.content}</div>
                     </div>
-                    <div style={{ fontSize: 12, color: 'var(--sg-text-2)', marginTop: 4 }}>{p.description}</div>
-                    <div className="vb-mono" style={{ fontSize: 11.5, color: 'var(--sg-text-3)', marginTop: 6, whiteSpace: 'pre-wrap' }}>
-                      {p.content.slice(0, 140)}{p.content.length > 140 ? '…' : ''}
+                    <div className="vb-prompt-actions">
+                      <Button size="small" onClick={() => setPromptModal(p)}>
+                        {p.isSystem ? '查看 / 复制' : '编辑'}
+                      </Button>
+                      {!p.isSystem && (
+                        <Button
+                          size="small"
+                          danger
+                          icon={<DeleteOutlined />}
+                          onClick={async () => {
+                            await window.videobox.deletePrompt(p.id);
+                            setPrompts(await window.videobox.listPrompts());
+                          }}
+                        />
+                      )}
                     </div>
                   </div>
-                  <Space>
-                    <Button size="small" onClick={() => setPromptModal(p)}>
-                      {p.isSystem ? '查看 / 复制' : '编辑'}
-                    </Button>
-                    {!p.isSystem && (
-                      <Button
-                        size="small"
-                        danger
-                        icon={<DeleteOutlined />}
-                        onClick={async () => {
-                          await window.videobox.deletePrompt(p.id);
-                          setPrompts(await window.videobox.listPrompts());
-                        }}
-                      />
-                    )}
-                  </Space>
-                </div>
-              ))}
+                ))
+            )}
           </div>
         </div>
       )}
@@ -1488,7 +1681,7 @@ export default function SettingsSpace() {
               />
               <div>
                 <div style={{ fontSize: 12, color: 'var(--sg-text-3)' }}>当前版本</div>
-                <div className="vb-mono" style={{ fontSize: 24, fontWeight: 700, marginTop: 2 }}>VideoBox V2.1.6</div>
+                <div className="vb-mono" style={{ fontSize: 24, fontWeight: 700, marginTop: 2 }}>VideoBox V2.2.0</div>
                 <div style={{ fontSize: 12.5, color: 'var(--sg-text-2)', marginTop: 4 }}>
                   开源无广告 · 本地优先 · 桌面多媒体与 AI 创作空间
                 </div>
@@ -1546,7 +1739,9 @@ export default function SettingsSpace() {
               >
                 检查更新
               </Button>
-              <Button icon={<ReloadOutlined />} onClick={refreshDiag}>重新诊断</Button>
+              <Button icon={<ReloadOutlined />} loading={diagBusy} onClick={() => void runDiag()}>
+                重新诊断
+              </Button>
               <Button
                 icon={<DownloadOutlined />}
                 onClick={async () => {
@@ -1577,19 +1772,8 @@ export default function SettingsSpace() {
               >
                 生成脱敏诊断包
               </Button>
-              <Button
-                icon={<FileTextOutlined />}
-                onClick={async () => {
-                  const r = await window.videobox.issueTemplate({ page: 'settings-about' });
-                  if (r.ok && r.url) {
-                    const open = await window.videobox.openExternal(r.url);
-                    if (!open.ok) message.error(open.error || '打开失败');
-                  } else {
-                    message.error(r.error || '生成反馈模板失败');
-                  }
-                }}
-              >
-                预填 GitHub Issue
+              <Button icon={<GithubOutlined />} onClick={() => void openFeedbackModal()} data-testid="feedback-open">
+                问题反馈 / GitHub Issue
               </Button>
             </Space>
           </div>
@@ -1645,46 +1829,170 @@ export default function SettingsSpace() {
           </div>
 
           <div className="sg-glass" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ fontWeight: 650, fontSize: 15 }}>更新日志</div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+              <div>
+                <div style={{ fontWeight: 650, fontSize: 15 }}>更新日志</div>
+                <div style={{ fontSize: 12, color: 'var(--sg-text-3)', marginTop: 2 }}>
+                  共 {changelog.length} 个版本 · 默认只展开最新版本，历史版本按需展开，不会无限拉长页面
+                </div>
+              </div>
+            </div>
             {changelog.length === 0 ? (
               <div style={{ fontSize: 12.5, color: 'var(--sg-text-3)' }}>暂无更新日志</div>
             ) : (
-              changelog.slice(0, 4).map((entry) => (
-                <div key={entry.version} className="sg-well" style={{ padding: '12px 14px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <Tag color="blue" bordered={false}>v{entry.version}</Tag>
-                    <strong style={{ fontSize: 13.5 }}>{entry.title}</strong>
-                    {entry.date && <span className="vb-mono" style={{ fontSize: 11, color: 'var(--sg-text-3)' }}>{entry.date}</span>}
-                  </div>
-                  <ul style={{ margin: '8px 0 0 18px', padding: 0, fontSize: 12.5, color: 'var(--sg-text-2)', lineHeight: 1.7 }}>
-                    {entry.items.slice(0, 10).map((it, i) => (
-                      <li key={i}>{it}</li>
-                    ))}
-                  </ul>
-                </div>
-              ))
+              <div className="vb-changelog">
+                {(changelogShowAll ? changelog : changelog.slice(0, 4)).map((entry, idx) => {
+                  const latest = idx === 0;
+                  const open = !!changelogOpen[entry.version];
+                  const expanded = !!changelogMoreItems[entry.version];
+                  const shownItems = expanded ? entry.items : entry.items.slice(0, 3);
+                  return (
+                    <div key={entry.version} className={`vb-changelog-row ${latest ? 'latest' : ''} ${open ? 'open' : ''}`}>
+                      <button
+                        type="button"
+                        className="vb-changelog-head"
+                        aria-expanded={open}
+                        data-testid={`changelog-toggle-${entry.version}`}
+                        onClick={() =>
+                          setChangelogOpen((prev) => ({ ...prev, [entry.version]: !prev[entry.version] }))
+                        }
+                      >
+                        <Tag color={latest ? 'blue' : 'default'} bordered={false} style={{ margin: 0 }}>v{entry.version}</Tag>
+                        <span className="vb-changelog-title">{entry.title || '更新说明'}</span>
+                        {latest && <span className="sg-badge-accent">当前版本</span>}
+                        {entry.date && <span className="vb-mono" style={{ fontSize: 11, color: 'var(--sg-text-3)', flex: 'none' }}>{entry.date}</span>}
+                        <span className="vb-changelog-chevron"><DownOutlined style={{ fontSize: 11 }} /></span>
+                      </button>
+                      {open && (
+                        <div className="vb-changelog-body">
+                          <ul>
+                            {shownItems.map((it, i) => <li key={i}>{it}</li>)}
+                          </ul>
+                          {entry.items.length > 3 && (
+                            <button
+                              type="button"
+                              className="vb-changelog-more"
+                              onClick={() =>
+                                setChangelogMoreItems((prev) => ({ ...prev, [entry.version]: !prev[entry.version] }))
+                              }
+                            >
+                              {expanded ? '收起' : `展开全部 ${entry.items.length} 条`}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+                {changelog.length > 4 && (
+                  <Button
+                    size="small"
+                    type="link"
+                    className="vb-changelog-all"
+                    style={{ paddingInline: 0 }}
+                    onClick={() => setChangelogShowAll((v) => !v)}
+                  >
+                    {changelogShowAll ? '收起历史版本' : `查看全部历史版本（共 ${changelog.length} 个）`}
+                  </Button>
+                )}
+              </div>
             )}
           </div>
 
-          <div className="sg-glass" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ fontWeight: 650, fontSize: 15 }}>运行环境与引擎健康自检</div>
-            {(diag?.items ?? []).map((it) => (
-              <div key={it.key} className="sg-well" data-vb-list-row="true" style={{ padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 8 }}>
-                    {it.ok ? (
-                      <CheckCircleOutlined style={{ color: 'var(--sg-ok)' }} />
-                    ) : (
-                      <CloseCircleOutlined style={{ color: 'var(--sg-warn)' }} />
-                    )}
-                    <span>{it.label}</span>
-                  </div>
-                  <div className="vb-mono" style={{ fontSize: 11.5, color: 'var(--sg-text-3)', marginTop: 2 }}>{it.detail}</div>
-                  {it.hint && <div style={{ fontSize: 12, color: 'var(--sg-warn)', marginTop: 2 }}>{it.hint}</div>}
+          <div className="sg-glass" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
+              <div>
+                <div style={{ fontWeight: 650, fontSize: 15 }}>运行环境与引擎健康自检</div>
+                <div style={{ fontSize: 12, color: 'var(--sg-text-3)', marginTop: 2 }}>
+                  启动、修复或重新诊断时会播放扫描过渡；缺失项直接提供修复动作，不再只给一句报错
                 </div>
-                <Tag color={it.ok ? 'success' : 'warning'}>{it.ok ? '正常' : '未就位'}</Tag>
               </div>
-            ))}
+              <Button
+                size="small"
+                icon={<ReloadOutlined />}
+                loading={diagBusy}
+                onClick={() => void runDiag()}
+                data-testid="diag-rerun-inline"
+              >
+                重新诊断
+              </Button>
+            </div>
+
+            {diagBusy && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }} data-testid="diag-scanning">
+                <div className="vb-diag-progress" />
+                <div className="vb-diag-phase">
+                  <SyncOutlined spin style={{ color: 'var(--sg-accent)' }} />
+                  <span>{diagPhase || '正在检测运行环境…'}</span>
+                </div>
+              </div>
+            )}
+
+            {!diag && !diagBusy ? (
+              <div className="vb-empty-panel" style={{ minHeight: 140 }}>
+                点击「重新诊断」检查解析内核、媒体引擎与本地桥
+              </div>
+            ) : (
+              <div className="vb-diag-reveal" key={diagRevealKey} data-testid="diag-list">
+                {(diag?.items ?? []).map((it) => {
+                  const isBusyRow = diagBusy || repairingKey === it.key;
+                  const optionalMissing = Boolean(it.optional) && !it.ok;
+                  const repairingThis = repairingKey === it.key;
+                  return (
+                    <div key={it.key} className={`vb-diag-row ${isBusyRow ? 'is-busy' : ''}`} data-vb-list-row="true">
+                      <div className="vb-diag-main">
+                        <div className="vb-diag-title">
+                          {it.ok ? (
+                            <CheckCircleOutlined style={{ color: 'var(--sg-ok)' }} />
+                          ) : optionalMissing ? (
+                            <InfoCircleOutlined style={{ color: 'var(--sg-text-3)' }} />
+                          ) : (
+                            <CloseCircleOutlined style={{ color: 'var(--sg-warn)' }} />
+                          )}
+                          <span>{it.label}</span>
+                          {optionalMissing && <span className="sg-chip" style={{ padding: '1px 7px', fontSize: 10.5 }}>可选</span>}
+                        </div>
+                        <div className="vb-diag-detail">
+                          {repairingThis && repairDetail ? repairDetail : it.detail}
+                        </div>
+                        {it.hint && (
+                          <div className={`vb-diag-hint ${it.ok || optionalMissing ? '' : 'warn'}`}>{it.hint}</div>
+                        )}
+                      </div>
+                      <div className="vb-diag-side">
+                        <Tag color={it.ok ? 'success' : optionalMissing ? 'default' : 'warning'} bordered={false}>
+                          {it.ok ? '正常' : optionalMissing ? '可选' : '未就位'}
+                        </Tag>
+                        {!it.ok && it.key === 'venv' && (
+                          <Button
+                            size="small"
+                            type="primary"
+                            icon={<CloudDownloadOutlined />}
+                            loading={repairingThis || diagBusy}
+                            disabled={!!repairingKey || diagBusy}
+                            data-testid="diag-repair-venv"
+                            onClick={() => void repairEnv('venv')}
+                          >
+                            一键安装 yt-dlp
+                          </Button>
+                        )}
+                        {!it.ok && it.key !== 'venv' && (
+                          <Button
+                            size="small"
+                            icon={<ReloadOutlined />}
+                            loading={diagBusy}
+                            disabled={!!repairingKey || diagBusy}
+                            onClick={() => void runDiag()}
+                          >
+                            重新检测
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <div className="sg-glass" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -1791,6 +2099,165 @@ export default function SettingsSpace() {
                 checked={Boolean(promptModal.isDefault)}
                 onChange={(v) => setPromptModal({ ...promptModal, isDefault: v })}
               />
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* 问题反馈弹窗：可编辑标题/正文；支持预填 GitHub 页面或在应用内直接通过 GitHub API 提交 */}
+      <Modal
+        open={feedbackOpen}
+        onCancel={() => {
+          if (!feedbackBusy) setFeedbackOpen(false);
+        }}
+        title={
+          <div>
+            <div style={{ fontSize: 15, fontWeight: 650 }}>问题反馈 / GitHub Issue</div>
+            <div style={{ fontSize: 12, color: 'var(--sg-text-3)', fontWeight: 400, marginTop: 2 }}>
+              标题与正文可编辑 · 已自动附带版本、系统环境与最近失败样本（敏感信息已脱敏）
+            </div>
+          </div>
+        }
+        footer={null}
+        width={680}
+        centered
+        data-testid="feedback-modal"
+      >
+        {feedbackResult?.url ? (
+          <div className="vb-feedback-form">
+            <div className="sg-well" style={{ padding: 16, display: 'flex', alignItems: 'center', gap: 10 }}>
+              <CheckCircleOutlined style={{ color: 'var(--sg-ok)', fontSize: 20 }} />
+              <div>
+                <div style={{ fontWeight: 650, fontSize: 13.5 }}>
+                  已成功提交到 GitHub{feedbackResult.number ? ` · #${feedbackResult.number}` : ''}
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--sg-text-2)', marginTop: 3 }}>
+                  如有脱敏诊断包，可打开 Issue 后将 zip 拖入评论附件。
+                </div>
+              </div>
+            </div>
+            <div className="vb-feedback-actions">
+              <Button onClick={() => setFeedbackOpen(false)}>关闭</Button>
+              <Button
+                type="primary"
+                icon={<GithubOutlined />}
+                onClick={() => {
+                  if (feedbackResult.url) void window.videobox.openExternal(feedbackResult.url);
+                }}
+              >
+                查看 Issue
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="vb-feedback-form">
+            <div className="vb-feedback-note">
+              方式一：无需 Token，点击「打开 GitHub 预填页」，浏览器会自动带上标题与正文，登录 GitHub 后点 Create 即可。
+              方式二：在下方保存 GitHub Token，可直接在本应用内提交 Issue（GitHub REST API）。
+            </div>
+            <div>
+              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 5 }}>标题</div>
+              <Input
+                value={feedbackTitle}
+                onChange={(e) => setFeedbackTitle(e.target.value)}
+                placeholder="例如：[Bug] 视频预览无法拖动进度条"
+                maxLength={200}
+                data-testid="feedback-title"
+              />
+            </div>
+            <div>
+              <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 5 }}>问题描述（会写入正文「问题描述」）</div>
+              <Input.TextArea
+                rows={3}
+                value={feedbackDesc}
+                onChange={(e) => setFeedbackDesc(e.target.value)}
+                placeholder="描述期望结果与实际结果、复现步骤；正文如下方预览，可继续手动编辑。"
+                data-testid="feedback-desc"
+              />
+            </div>
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
+                <span style={{ fontSize: 12, fontWeight: 600 }}>Issue 正文（可编辑）</span>
+                <Button
+                  size="small"
+                  type="text"
+                  icon={<CopyOutlined />}
+                  onClick={() => {
+                    void copyText(feedbackBody);
+                    message.success('已复制 Issue 正文');
+                  }}
+                >
+                  复制正文
+                </Button>
+              </div>
+              <Input.TextArea
+                className="vb-feedback-preview"
+                rows={7}
+                value={feedbackBody}
+                onChange={(e) => {
+                  setFeedbackBodyTouched(true);
+                  setFeedbackBody(e.target.value);
+                }}
+                data-testid="feedback-body"
+              />
+            </div>
+            <div className="vb-feedback-token-row">
+              <span style={{ fontSize: 12, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <ToolOutlined /> GitHub Token
+                <span style={{ fontWeight: 400, color: settings?.githubFeedbackToken ? 'var(--sg-ok)' : 'var(--sg-text-3)' }}>
+                  {settings?.githubFeedbackToken ? '已保存' : '未配置（可选）'}
+                </span>
+              </span>
+              <Input.Password
+                style={{ flex: 1, minWidth: 210 }}
+                value={feedbackTokenInput}
+                onChange={(e) => setFeedbackTokenInput(e.target.value)}
+                placeholder={
+                  settings?.githubFeedbackToken
+                    ? '已加密保存；粘贴新 Token 可覆盖'
+                    : 'ghp_... 或 github_pat_...（public_repo / Issues: Read and write）'
+                }
+                autoComplete="off"
+                data-testid="feedback-token"
+              />
+              <Button size="small" loading={feedbackTokenSaving} onClick={() => void saveFeedbackToken(false)}>
+                保存 Token
+              </Button>
+              {settings?.githubFeedbackToken && (
+                <Button size="small" loading={feedbackTokenSaving} onClick={() => void saveFeedbackToken(true)}>
+                  清除
+                </Button>
+              )}
+              <Button
+                size="small"
+                type="link"
+                onClick={() =>
+                  void window.videobox.openExternal(
+                    'https://github.com/settings/tokens/new?scopes=public_repo&description=VideoBox%20Feedback'
+                  )
+                }
+              >
+                创建 Token
+              </Button>
+              <div style={{ width: '100%', fontSize: 11.5, color: 'var(--sg-text-3)', lineHeight: 1.6 }}>
+                Token 仅用作 GitHub API 身份凭证，本机 safeStorage 加密保存，不会写入配置备份与诊断包。建议使用 classic token 勾选
+                public_repo，或 fine-grained token 仅授权本仓库 Issues: Read and write。也可以使用预填页 + 手动提交，无需 Token。
+              </div>
+            </div>
+            <div className="vb-feedback-actions">
+              <Button onClick={() => setFeedbackOpen(false)}>取消</Button>
+              <Button icon={<GithubOutlined />} onClick={() => void openGithubPrefill()} data-testid="feedback-open-web">
+                打开 GitHub 预填页
+              </Button>
+              <Button
+                type="primary"
+                icon={<GithubOutlined />}
+                loading={feedbackBusy}
+                onClick={() => void submitFeedbackDirect()}
+                data-testid="feedback-submit-direct"
+              >
+                直接提交到 GitHub
+              </Button>
             </div>
           </div>
         )}

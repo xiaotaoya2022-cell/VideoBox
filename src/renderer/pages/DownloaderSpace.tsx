@@ -10,7 +10,6 @@ import {
   App as AntApp,
   Button,
   Checkbox,
-  Collapse,
   Dropdown,
   Empty,
   Input,
@@ -19,6 +18,7 @@ import {
   Progress,
   Select,
   Space,
+  Spin,
   Tag,
   Tooltip
 } from 'antd';
@@ -199,6 +199,29 @@ interface BatchItem {
   createdAt: number;
 }
 
+interface BatchVariantOption {
+  origIdx: number;
+  quality: string;
+  ext: string;
+  sizeBytes?: number;
+  label: string;
+}
+
+/** 批量下载设置弹窗中的单条配置：与单次解析共用「主产物 + 附加产物」模型 */
+interface BatchDialogItem {
+  id: string;
+  parseTaskId: string;
+  title: string;
+  platform: string;
+  coverUrl?: string;
+  result: ParseResult;
+  mediaKind: 'video' | 'audio' | 'images' | 'article' | 'other';
+  videoVariants: BatchVariantOption[];
+  audioVariants: BatchVariantOption[];
+  imageIndexes: number[];
+  imageCount: number;
+}
+
 export default function DownloaderSpace() {
   const { message } = AntApp.useApp();
   const { t, subTab, navigate, handoff, clearHandoff, downloads, refreshDownloads, dispatchHandoff, settings } =
@@ -235,7 +258,15 @@ export default function DownloaderSpace() {
   }, [settings?.defaultQuality]);
   const [batchSaveCover, setBatchSaveCover] = useState(false);
   const [batchSaveText, setBatchSaveText] = useState(false);
+  const [batchSaveMp3, setBatchSaveMp3] = useState(false);
   const [batchRunning, setBatchRunning] = useState(false);
+  // 批量下载设置弹窗（点击「下载 (N)」先弹出：全局画质策略 + 逐条微调 + 附加产物）
+  const [batchDialogOpen, setBatchDialogOpen] = useState(false);
+  const [batchDialogLoading, setBatchDialogLoading] = useState(false);
+  const [batchDialogBusy, setBatchDialogBusy] = useState(false);
+  const [batchDialogItems, setBatchDialogItems] = useState<BatchDialogItem[]>([]);
+  const [batchDialogError, setBatchDialogError] = useState('');
+  const [batchItemVariant, setBatchItemVariant] = useState<Record<string, number>>({});
 
   // List tab state
   const [listScope, setListScope] = useState<'active' | 'done'>('done');
@@ -642,7 +673,8 @@ export default function DownloaderSpace() {
     message.success(`批量解析完成（共 ${created.length} 条）`);
   };
 
-  const startBatchDownloads = async () => {
+  /** 点击「下载 (N)」：先读取所选项的解析结果，弹出统一的批量下载设置面板 */
+  const openBatchDialog = async () => {
     const targets = batchItems.filter(
       (it) =>
         it.parseStatus === 'done' &&
@@ -650,63 +682,144 @@ export default function DownloaderSpace() {
         (batchSelectedIds.length === 0 || batchSelectedIds.includes(it.id))
     );
     if (targets.length === 0) {
-      message.warning('没有可下载的已解析条目');
+      message.warning('没有可下载的已解析条目，请先完成解析或勾选已解析条目');
       return;
     }
-    let ok = 0;
-    for (const it of targets) {
+    setBatchDialogOpen(true);
+    setBatchDialogLoading(true);
+    setBatchDialogError('');
+    setBatchDialogItems([]);
+    setBatchItemVariant({});
+    try {
       const ptList = await window.videobox.listParseHistory();
-      const pt = ptList.find((p) => p.id === it.parseTaskId);
-      let variantIdx = 0;
-      let imageBatchIdx: number[] = [];
-      if (pt?.resultJson) {
+      const byId = new Map(ptList.map((p) => [p.id, p]));
+      const options: BatchDialogItem[] = [];
+      for (const it of targets) {
+        const pt = byId.get(it.parseTaskId!);
+        if (!pt?.resultJson) continue;
+        let pr: ParseResult;
         try {
-          const pr = JSON.parse(pt.resultJson) as ParseResult;
-          const imgIdx = pr.variants
-            .map((v, i) => ({ v, i }))
-            .filter((x) => x.v.quality.toLowerCase().startsWith('image'))
-            .map((x) => x.i);
-          const hasVideo = pr.variants.some((v) => {
-            const q = v.quality.toLowerCase();
-            const e = v.ext.toLowerCase();
-            return (
-              !q.startsWith('image') &&
-              q !== 'audio' &&
-              !q.startsWith('article') &&
-              !['mp3', 'm4a', 'wav', 'flac', 'aac', 'md', 'markdown', 'txt'].includes(e)
-            );
-          });
-          // 图文笔记：批量下载时一次拿走全部图片，而不是只下第一张
-          if (pr.mediaKind === 'images' || (imgIdx.length > 0 && !hasVideo)) imageBatchIdx = imgIdx;
-          variantIdx = pickPreferredVariantIndex(pr.variants, batchQualityPref);
-          if (batchSaveCover && pr.coverUrl) void window.videobox.saveCoverAsset(it.parseTaskId!);
-          if (batchSaveText) void saveCopywriting(pr);
+          pr = JSON.parse(pt.resultJson) as ParseResult;
         } catch {
-          // ignore
+          continue;
         }
-      }
-      if (imageBatchIdx.length > 0) {
-        const rs = await window.videobox.createDownloadBatch({
-          parseTaskId: it.parseTaskId!,
-          variantIndexes: imageBatchIdx
+        const indexed = pr.variants.map((v, origIdx) => ({ v, origIdx }));
+        const isImageVar = (x: { v: ParseResult['variants'][number] }) => x.v.quality.toLowerCase().startsWith('image');
+        const isAudioVar = (x: { v: ParseResult['variants'][number] }) =>
+          x.v.quality.toLowerCase() === 'audio' || ['mp3', 'm4a', 'wav', 'flac', 'aac', 'ogg', 'opus'].includes(x.v.ext.toLowerCase());
+        const isArticleVar = (x: { v: ParseResult['variants'][number] }) =>
+          ['md', 'markdown', 'txt'].includes(x.v.ext.toLowerCase()) || x.v.quality.toLowerCase().startsWith('article');
+        const imageVars = indexed.filter((x) => isImageVar(x));
+        const articleVars = indexed.filter((x) => isArticleVar(x));
+        const audioVars = indexed.filter((x) => isAudioVar(x));
+        const videoVars = indexed.filter((x) => !isImageVar(x) && !isArticleVar(x) && !isAudioVar(x));
+        const toOpt = (x: { v: ParseResult['variants'][number]; origIdx: number }): BatchVariantOption => ({
+          origIdx: x.origIdx,
+          quality: x.v.quality,
+          ext: x.v.ext,
+          sizeBytes: x.v.sizeBytes,
+          label: `${x.v.quality} · ${x.v.ext.toUpperCase()}${x.v.sizeBytes ? ` · ${fmtBytes(x.v.sizeBytes)}` : ''}`
         });
-        if (Array.isArray(rs) && rs.length > 0) {
+        const isImages = pr.mediaKind === 'images' || (imageVars.length > 0 && videoVars.length === 0);
+        const isArticle = pr.mediaKind === 'article' || articleVars.length > 0;
+        const mediaKind: BatchDialogItem['mediaKind'] = isImages
+          ? 'images'
+          : isArticle
+            ? 'article'
+            : videoVars.length > 0
+              ? 'video'
+              : audioVars.length > 0
+                ? 'audio'
+                : 'other';
+        options.push({
+          id: it.id,
+          parseTaskId: it.parseTaskId!,
+          title: pr.title || it.title || it.url,
+          platform: pr.platform || platformFromUrl(it.url)?.label || '通用',
+          coverUrl: pr.coverUrl || undefined,
+          result: pr,
+          mediaKind,
+          videoVariants: videoVars.map(toOpt),
+          audioVariants: audioVars.map(toOpt),
+          imageIndexes: imageVars.map((x) => x.origIdx),
+          imageCount: imageVars.length
+        });
+      }
+      setBatchDialogItems(options);
+      if (options.length === 0) setBatchDialogError('所选条目缺少解析结果，请重新解析后再试');
+    } catch (e) {
+      setBatchDialogError(`读取下载选项失败：${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setBatchDialogLoading(false);
+    }
+  };
+
+  /** 在弹窗中确认后提交：逐条主产物（画质/全部图片/文章）+ 全局附加产物（封面/TXT/MP3） */
+  const confirmBatchDownloads = async () => {
+    const targets = batchDialogItems;
+    if (targets.length === 0 || batchDialogBusy) return;
+    setBatchDialogBusy(true);
+    let ok = 0;
+    let mp3Count = 0;
+    try {
+      for (const item of targets) {
+        if (batchSaveCover && item.coverUrl) void window.videobox.saveCoverAsset(item.parseTaskId);
+        if (batchSaveText) void saveCopywriting(item.result);
+
+        if (item.mediaKind === 'images' && item.imageIndexes.length > 0) {
+          const rs = await window.videobox.createDownloadBatch({
+            parseTaskId: item.parseTaskId,
+            variantIndexes: item.imageIndexes
+          });
+          if (Array.isArray(rs) && rs.length > 0) {
+            ok += 1;
+            setBatchItems((prev) =>
+              prev.map((x) => (x.id === item.id ? { ...x, downloadTaskId: rs[0].id, downloadStatus: 'downloading' } : x))
+            );
+          }
+          continue;
+        }
+
+        const chosenIdx =
+          item.mediaKind === 'video' || item.mediaKind === 'audio'
+            ? (batchItemVariant[item.id] ?? pickPreferredVariantIndex(item.result.variants, batchQualityPref))
+            : pickPreferredVariantIndex(item.result.variants, batchQualityPref);
+        const r = await window.videobox.createDownload({ parseTaskId: item.parseTaskId, variantIndex: chosenIdx });
+        if (!isTaskError(r)) {
           ok += 1;
           setBatchItems((prev) =>
-            prev.map((x) => (x.id === it.id ? { ...x, downloadTaskId: rs[0].id, downloadStatus: 'downloading' } : x))
+            prev.map((x) => (x.id === item.id ? { ...x, downloadTaskId: r.id, downloadStatus: 'downloading' } : x))
           );
+          if (item.mediaKind === 'video' && batchSaveMp3) {
+            mp3Count += 1;
+            if (item.audioVariants.length > 0) {
+              const ar = await window.videobox.createDownload({
+                parseTaskId: item.parseTaskId,
+                variantIndex: item.audioVariants[0].origIdx
+              });
+              if (isTaskError(ar)) message.warning(`「${item.title.slice(0, 18)}」附带音频入队失败：${ar.error}`);
+            } else {
+              // 视频下载完成后由 FFmpeg 提取 192k MP3（复用现有 pending 队列）
+              pendingMp3ExtractRef.current.add(r.id);
+            }
+          }
+        } else {
+          message.warning(`「${item.title.slice(0, 18)}」入队失败：${r.error}`);
         }
-        continue;
       }
-      const r = await window.videobox.createDownload({ parseTaskId: it.parseTaskId!, variantIndex: variantIdx });
-      if (!isTaskError(r)) {
-        ok += 1;
-        setBatchItems((prev) =>
-          prev.map((x) => (x.id === it.id ? { ...x, downloadTaskId: r.id, downloadStatus: 'downloading' } : x))
+      setBatchDialogBusy(false);
+      setBatchDialogOpen(false);
+      if (ok > 0) {
+        message.success(
+          `已提交 ${ok} 个批量下载任务${mp3Count > 0 ? `，其中 ${mp3Count} 个将在视频完成后自动提取 MP3` : ''}`
         );
+      } else {
+        message.warning('没有成功提交任何下载任务');
       }
+    } catch (e) {
+      setBatchDialogBusy(false);
+      message.error(`批量下载提交失败：${e instanceof Error ? e.message : String(e)}`);
     }
-    message.success(`已提交 ${ok} 个批量下载任务`);
   };
 
   const filteredBatch = useMemo(() => {
@@ -878,7 +991,7 @@ export default function DownloaderSpace() {
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   onPressEnter={() => void doParse()}
-                  style={{ flex: 1, minWidth: 260, height: 46 }}
+                  style={{ flex: 1, minWidth: 260, height: 44 }}
                 />
                 <button
                   className="sg-primary-btn vb-edge-flow"
@@ -892,7 +1005,7 @@ export default function DownloaderSpace() {
                     if (input.trim() && parseMode !== 'sniff') triggerParseShockwave(e.currentTarget);
                     void doParse();
                   }}
-                  style={{ height: 46, padding: '0 24px', whiteSpace: 'nowrap', borderRadius: 12, fontSize: 14 }}
+                  style={{ height: 44, padding: '0 22px', whiteSpace: 'nowrap', borderRadius: 11, fontSize: 14 }}
                 >
                   {parsing ? `${t('解析中', 'Parsing')} ${parseSeconds.toFixed(1)}s` : parseMode === 'sniff' ? t('打开嗅探', 'Sniff') : t('开始解析', 'Parse')}
                 </button>
@@ -1581,36 +1694,17 @@ export default function DownloaderSpace() {
               onChange={(e) => setBatchText(e.target.value)}
               style={{ background: 'var(--sg-well)', borderRadius: 12, padding: '10px 12px', fontSize: 13.5, lineHeight: 1.6 }}
             />
-            <div className="sg-well" style={{ padding: '2px 10px', borderRadius: 10 }}>
-              <Collapse
-                ghost
-                items={[
-                  {
-                    key: 'opts',
-                    label: <span style={{ fontSize: 13, fontWeight: 600 }}>{t('下载选项', 'Download Options')}</span>,
-                    children: (
-                      <Space wrap size={18}>
-                        <span>
-                          {t('首选画质：', 'Quality: ')}
-                          <Select
-                            size="small"
-                            value={batchQualityPref}
-                            onChange={setBatchQualityPref}
-                            style={{ width: 190 }}
-                            options={QUALITY_PREF_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
-                          />
-                        </span>
-                        <Checkbox checked={batchSaveCover} onChange={(e) => setBatchSaveCover(e.target.checked)}>
-                          {t('同步下载封面图', 'Save Cover')}
-                        </Checkbox>
-                        <Checkbox checked={batchSaveText} onChange={(e) => setBatchSaveText(e.target.checked)}>
-                          {t('同步保存文案 TXT', 'Save Copywriting')}
-                        </Checkbox>
-                      </Space>
-                    )
-                  }
-                ]}
-              />
+            <div className="sg-well" style={{ padding: '9px 12px', borderRadius: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 12, color: 'var(--sg-text-2)', lineHeight: 1.55 }}>
+                {t(
+                  '解析完成后点击「下载 (N)」：统一选择画质、MP3、封面图与文案 TXT，并可逐条覆盖画质。',
+                  'Click Download (N) after parsing to choose quality, MP3, cover & TXT, with per-item overrides.'
+                )}
+              </span>
+              <span className="sg-chip" style={{ flex: 'none' }}>
+                {t('默认画质：', 'Default quality: ')}
+                {QUALITY_PREF_OPTIONS.find((o) => o.value === batchQualityPref)?.label || '智能优先'}
+              </span>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
               <span style={{ fontSize: 12, color: 'var(--sg-text-2)' }}>
@@ -1686,7 +1780,7 @@ export default function DownloaderSpace() {
                 >
                   复制 URL 链接
                 </Button>
-                <Button size="small" type="primary" onClick={() => void startBatchDownloads()}>
+                <Button size="small" type="primary" data-testid="batch-download-open" onClick={() => void openBatchDialog()}>
                   下载 ({batchSelectedIds.length || filteredBatch.filter((x) => x.parseStatus === 'done').length})
                 </Button>
                 <Button
@@ -2200,6 +2294,163 @@ export default function DownloaderSpace() {
           </div>
         </div>
       )}
+
+      {/* Batch Download Options Modal：点击「下载 (N)」先确认画质与附加产物，再入队 */}
+      <Modal
+        open={batchDialogOpen}
+        onCancel={() => {
+          if (!batchDialogBusy) setBatchDialogOpen(false);
+        }}
+        title={
+          <div>
+            <div style={{ fontSize: 15, fontWeight: 650 }}>批量下载设置</div>
+            <div style={{ fontSize: 12, color: 'var(--sg-text-3)', fontWeight: 400, marginTop: 2 }}>
+              已选 {batchDialogItems.length} 项 · 统一画质策略，可逐条覆盖；附加产物统一勾选
+            </div>
+          </div>
+        }
+        footer={null}
+        width={780}
+        centered
+        maskClosable={!batchDialogBusy}
+        closable={!batchDialogBusy}
+        className="vb-batch-modal"
+        data-testid="batch-download-modal"
+      >
+        {batchDialogLoading ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '28px 4px', fontSize: 13, color: 'var(--sg-text-2)' }}>
+            <Spin size="small" /> 正在读取各条目的可用画质与产物类型…
+          </div>
+        ) : batchDialogError ? (
+          <div className="vb-batch-policy" style={{ borderColor: 'var(--sg-err-soft)', background: 'var(--sg-err-soft)', color: 'var(--sg-err)', fontSize: 12.5 }}>
+            {batchDialogError}
+          </div>
+        ) : (
+          <div className="vb-feedback-form">
+            <div className="vb-batch-policy">
+              <div>
+                <div style={{ fontWeight: 650, fontSize: 13 }}>统一画质策略</div>
+                <div style={{ fontSize: 11.5, color: 'var(--sg-text-3)', marginTop: 2 }}>
+                  未单独指定的条目按此策略自动匹配；可在下方逐条覆盖清晰度
+                </div>
+              </div>
+              <Select
+                value={batchQualityPref}
+                onChange={setBatchQualityPref}
+                style={{ width: 220 }}
+                options={QUALITY_PREF_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+                data-testid="batch-quality-select"
+              />
+            </div>
+
+            <div className="vb-batch-extras">
+              <Checkbox checked={batchSaveCover} onChange={(e) => setBatchSaveCover(e.target.checked)}>
+                同步下载封面图
+              </Checkbox>
+              <Checkbox checked={batchSaveText} onChange={(e) => setBatchSaveText(e.target.checked)}>
+                同步保存文案 TXT
+              </Checkbox>
+              <Checkbox checked={batchSaveMp3} onChange={(e) => setBatchSaveMp3(e.target.checked)}>
+                同步提取 MP3（192k · 视频完成后 FFmpeg 转码）
+              </Checkbox>
+            </div>
+
+            <div className="vb-batch-list">
+              {batchDialogItems.map((item) => {
+                const autoIdx = pickPreferredVariantIndex(item.result.variants, batchQualityPref);
+                const autoVideo =
+                  item.videoVariants.find((v) => v.origIdx === autoIdx) || item.videoVariants[0];
+                const autoAudio =
+                  item.audioVariants.find((v) => v.origIdx === autoIdx) || item.audioVariants[0];
+                return (
+                  <div key={item.id} className="vb-batch-row" data-testid={`batch-row-${item.id}`}>
+                    <span className="vb-batch-thumb">
+                      {item.coverUrl ? <img src={item.coverUrl} alt="" referrerPolicy="no-referrer" /> : item.platform.slice(0, 2).toUpperCase()}
+                    </span>
+                    <div className="vb-batch-meta">
+                      <span className="vb-batch-title" title={item.title}>{item.title}</span>
+                      <span className="vb-batch-sub">
+                        <span className="sg-chip" style={{ padding: '1px 6px', fontSize: 10.5 }}>{item.platform}</span>
+                        {item.mediaKind === 'images' && <span>图文 · {item.imageCount} 张（一次全部下载）</span>}
+                        {item.mediaKind === 'article' && <span>长文章 · 保存为文字文件</span>}
+                        {item.mediaKind === 'video' && <span>视频 · {item.videoVariants.length} 个清晰度可选</span>}
+                        {item.mediaKind === 'audio' && <span>音频 · {item.audioVariants.length} 个版本</span>}
+                        {item.mediaKind === 'other' && <span>按解析结果下载</span>}
+                      </span>
+                    </div>
+                    <div className="vb-batch-control">
+                      {item.mediaKind === 'video' && item.videoVariants.length > 0 && (
+                        <Select
+                          size="small"
+                          style={{ width: 240 }}
+                          value={batchItemVariant[item.id] ?? 'auto'}
+                          onChange={(v: number | string) =>
+                            setBatchItemVariant((prev) => {
+                              const next = { ...prev };
+                              if (String(v) === 'auto') delete next[item.id];
+                              else next[item.id] = Number(v);
+                              return next;
+                            })
+                          }
+                          options={[
+                            {
+                              value: 'auto',
+                              label: `跟随策略 · ${autoVideo ? autoVideo.quality : '自动'}`
+                            },
+                            ...item.videoVariants.map((v) => ({ value: v.origIdx, label: v.label }))
+                          ]}
+                        />
+                      )}
+                      {item.mediaKind === 'audio' && item.audioVariants.length > 0 && (
+                        <Select
+                          size="small"
+                          style={{ width: 220 }}
+                          value={batchItemVariant[item.id] ?? 'auto'}
+                          onChange={(v: number | string) =>
+                            setBatchItemVariant((prev) => {
+                              const next = { ...prev };
+                              if (String(v) === 'auto') delete next[item.id];
+                              else next[item.id] = Number(v);
+                              return next;
+                            })
+                          }
+                          options={[
+                            { value: 'auto', label: `跟随策略 · ${autoAudio ? autoAudio.quality : '自动'}` },
+                            ...item.audioVariants.map((v) => ({ value: v.origIdx, label: v.label }))
+                          ]}
+                        />
+                      )}
+                      {item.mediaKind === 'images' && <span className="vb-batch-hint">全部 {item.imageCount} 张</span>}
+                      {item.mediaKind === 'article' && <span className="vb-batch-hint">TXT / Markdown</span>}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="vb-batch-foot">
+              <span style={{ fontSize: 12, color: 'var(--sg-text-3)' }}>
+                {batchSaveMp3
+                  ? 'MP3：若解析结果自带音频轨直接下载，否则在视频完成后自动 FFmpeg 提取 192k'
+                  : '视频按所选清晰度下载；图文一次下载全部图片；长文章保存为文字文件'}
+              </span>
+              <Space>
+                <Button disabled={batchDialogBusy} onClick={() => setBatchDialogOpen(false)}>
+                  取消
+                </Button>
+                <Button
+                  type="primary"
+                  loading={batchDialogBusy}
+                  data-testid="batch-download-confirm"
+                  onClick={() => void confirmBatchDownloads()}
+                >
+                  开始下载 {batchDialogItems.length} 项
+                </Button>
+              </Space>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       {/* Quick In-App Media Preview Modal */}
       <Modal

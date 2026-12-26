@@ -44,7 +44,7 @@ import {
 import { renderRelativePath, sanitizeSegment } from '../services/naming';
 import { validatePublicHttpUrl } from '../net/ssrf';
 import { applyConfigBackup, readConfigBackupFile, writeConfigBackupFile } from '../services/configBackup';
-import { bridgeListExtract, VENV_SCRIPTS_DIR } from '../engines/ytdlp/bridge';
+import { bridgeListExtract, probeYtdlpEnv } from '../engines/ytdlp/bridge';
 import { detectPlatform } from '../engines/registry';
 import { resolveProxyForPlatform } from '../services/proxy';
 import { runNetworkTest } from '../services/network';
@@ -65,7 +65,15 @@ import {
 import { runAiMediaTask } from '../services/cloudTools';
 import { listAssets, updateAsset, deleteAsset, exportAssets, ensureAssetThumbnail } from '../services/assets';
 import { getPrivacyReport, clearPrivacyTarget } from '../services/privacy';
-import { createDiagnosticBundle, buildIssueTemplate, getChangelog, openExternalSafe } from '../services/diagnostics';
+import {
+  createDiagnosticBundle,
+  buildIssueTemplate,
+  getChangelog,
+  openExternalSafe,
+  openIssuePageOnGithub,
+  submitIssueToGithub
+} from '../services/diagnostics';
+import { repairEnvironment } from '../services/envRepair';
 import { workerManager } from '../services/worker';
 import { aria2ToolDir, ffmpegToolDir } from '../util/proc';
 import { IPC, type DiagnosticsReport } from '../../shared/types';
@@ -246,6 +254,7 @@ function registerSettingsIpc(): void {
     reduceMotion: z.enum(['system', 'on', 'off']).optional(),
     updateChannel: z.enum(['stable', 'beta']).optional(),
     autoCheckUpdates: z.boolean().optional(),
+    githubFeedbackToken: z.string().max(500).optional(),
     cookies: z.record(z.string(), z.string()).optional(),
     whisperModel: z.string().max(100).optional(),
     asrCloudBaseUrl: z.string().max(500).optional(),
@@ -1308,13 +1317,13 @@ function registerAppAndDiagnosticsIpc(): void {
   ipcMain.handle(IPC.sysDiagnostics, async (): Promise<DiagnosticsReport> => {
     const s = getSettings();
     const items: DiagnosticsReport['items'] = [];
-    const venvPython = path.join(VENV_SCRIPTS_DIR, 'python.exe');
+    const yt = probeYtdlpEnv();
     items.push({
       key: 'venv',
       label: 'yt-dlp 解析内核',
-      ok: fs.existsSync(venvPython),
-      detail: fs.existsSync(venvPython) ? venvPython : '未找到 .venv-ytdlp',
-      hint: fs.existsSync(venvPython) ? undefined : '运行 scripts/setup-ytdlp.sh 安装'
+      ok: yt.ok,
+      detail: yt.ok ? yt.dir : '未安装 yt-dlp 解析内核（YouTube / B站等站点解析需要）',
+      hint: yt.ok ? undefined : '点击右侧「一键安装」自动创建独立运行环境并安装 yt-dlp（需系统已有 Python 3.10+，约 15–30 秒）'
     });
     const ffDir = ffmpegToolDir();
     items.push({
@@ -1322,7 +1331,7 @@ function registerAppAndDiagnosticsIpc(): void {
       label: 'FFmpeg 媒体引擎',
       ok: !!ffDir,
       detail: ffDir ?? 'vendor/ffmpeg 未就位',
-      hint: ffDir ? undefined : '运行 scripts/setup-external-tools.sh 补齐'
+      hint: ffDir ? undefined : '内置媒体引擎未就位：请使用完整离线安装包重新安装，或点击「重新检测」'
     });
     const ariaDir = aria2ToolDir();
     items.push({
@@ -1330,7 +1339,7 @@ function registerAppAndDiagnosticsIpc(): void {
       label: 'Aria2 高速/磁力引擎',
       ok: !!ariaDir,
       detail: ariaDir ?? 'vendor/aria2 未就位',
-      hint: ariaDir ? undefined : '仅影响磁力与 Aria2 引擎'
+      hint: ariaDir ? undefined : '内置下载引擎未就位：仅影响磁力与 Aria2 引擎，可用离线完整版补齐'
     });
     try {
       const ctrl = new AbortController();
@@ -1344,17 +1353,19 @@ function registerAppAndDiagnosticsIpc(): void {
       items.push({
         key: 'parseService',
         label: '本地抖音解析服务',
+        optional: true,
         ok: res.ok,
         detail: `HTTP ${res.status}`,
-        hint: res.ok ? undefined : '未启动时将自动走内置浏览器 Cookie + yt-dlp'
+        hint: res.ok ? undefined : '可选加速服务：未启动不影响内置解析；B站 / YouTube / 直链 / 内置浏览器采集照常可用'
       });
     } catch (e) {
       items.push({
         key: 'parseService',
         label: '本地抖音解析服务',
+        optional: true,
         ok: false,
         detail: e instanceof Error ? e.message : String(e),
-        hint: '不影响 B站 / YouTube / 直链 / 内置浏览器采集'
+        hint: '可选加速服务：未启动不影响内置解析；B站 / YouTube / 直链 / 内置浏览器采集照常可用'
       });
     }
     items.push({
@@ -1375,6 +1386,17 @@ function registerAppAndDiagnosticsIpc(): void {
             : `${s.proxyMode.toUpperCase()}：${(s.proxyUrl || '未填').replace(/\/\/.*@/, '//***@')}`
     });
     return { items, checkedAt: Date.now() };
+  });
+
+  ipcMain.handle(IPC.sysRepairEnvironment, async (e, payload: unknown) => {
+    const { key } = z.object({ key: z.enum(['venv', 'ffmpeg', 'aria2', 'parseService']) }).parse(payload);
+    return repairEnvironment(key, (p) => {
+      try {
+        if (!e.sender.isDestroyed()) e.sender.send('env:repairProgress', p);
+      } catch {
+        // ignore
+      }
+    });
   });
 
   ipcMain.handle(IPC.appOpenExternal, async (_e, payload: unknown) => {
@@ -1466,6 +1488,26 @@ function registerAssetPrivacyIpc(): void {
       .optional()
       .parse(payload ?? {});
     return buildIssueTemplate(req);
+  });
+  ipcMain.handle(IPC.appOpenIssuePage, (_e, payload: unknown) => {
+    const req = z
+      .object({
+        title: z.string().max(200).optional(),
+        body: z.string().max(60000).optional(),
+        description: z.string().max(4000).optional()
+      })
+      .parse(payload ?? {});
+    return openIssuePageOnGithub(req);
+  });
+  ipcMain.handle(IPC.appSubmitIssue, (_e, payload: unknown) => {
+    const req = z
+      .object({
+        title: z.string().max(200).optional(),
+        body: z.string().max(60000).optional(),
+        description: z.string().max(4000).optional()
+      })
+      .parse(payload ?? {});
+    return submitIssueToGithub(req);
   });
   ipcMain.handle(IPC.appChangelog, () => getChangelog());
   ipcMain.handle(IPC.appOpenReleaseAsset, async (_e, payload: unknown) => {

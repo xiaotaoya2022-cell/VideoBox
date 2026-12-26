@@ -29,6 +29,8 @@ import type {
   PrivacyClearTarget,
   PrivacyClearResult,
   DiagnosticBundleResult,
+  IssueSubmitResult,
+  EnvRepairResult,
   IssueTemplateResult,
   ChangelogEntry,
   WorkerStatus
@@ -113,6 +115,8 @@ export interface VideoBoxApi {
   workerJournal(): Promise<{ ok: boolean; journal?: unknown; error?: string }>;
   createDiagnosticBundle(extra?: { error?: string; page?: string }): Promise<DiagnosticBundleResult>;
   issueTemplate(payload?: { title?: string; description?: string; page?: string; error?: string; parseUrl?: string }): Promise<IssueTemplateResult>;
+  openIssuePage(payload: { title?: string; body?: string; description?: string }): Promise<{ ok: boolean; error?: string }>;
+  submitIssue(payload: { title?: string; body?: string; description?: string }): Promise<IssueSubmitResult>;
   appChangelog(): Promise<ChangelogEntry[]>;
   openReleaseAsset(url: string): Promise<{ ok: boolean; error?: string }>;
   onTaskUpdate(cb: (row: DownloadTaskRow) => void): () => void;
@@ -241,6 +245,8 @@ export interface VideoBoxApi {
   saveTextAsset(req: { title: string; content: string }): Promise<{ ok: boolean; path?: string }>;
   namingPreview(template: string, vars: NamingPreviewVars): Promise<{ path: string }>;
   diagnostics(): Promise<DiagnosticsReport>;
+  repairEnvironment(req: { key: string }): Promise<EnvRepairResult>;
+  onEnvRepairProgress(cb: (p: { key: string; phase: string; detail?: string }) => void): () => void;
 }
 
 const api: VideoBoxApi = {
@@ -381,6 +387,13 @@ const api: VideoBoxApi = {
   namingPreview: (template, vars) => ipcRenderer.invoke('naming:preview', { template, vars }),
   reportBootProgress: (percent, label) => ipcRenderer.send('app:bootProgress', { percent, label }),
   diagnostics: () => ipcRenderer.invoke('sys:diagnostics'),
+  repairEnvironment: (req) => ipcRenderer.invoke('sys:repairEnvironment', req),
+  onEnvRepairProgress: (cb) => {
+    const ch = 'env:repairProgress';
+    const listener = (_e: Electron.IpcRendererEvent, p: { key: string; phase: string; detail?: string }) => cb(p);
+    ipcRenderer.on(ch, listener);
+    return () => ipcRenderer.removeListener(ch, listener);
+  },
   assetList: () => ipcRenderer.invoke('asset:list'),
   assetUpdate: (req) => ipcRenderer.invoke('asset:update', req),
   assetTags: (req) => ipcRenderer.invoke('asset:tags', req),
@@ -393,6 +406,8 @@ const api: VideoBoxApi = {
   workerJournal: () => ipcRenderer.invoke('worker:journal'),
   createDiagnosticBundle: (extra) => ipcRenderer.invoke('app:createDiagnosticBundle', extra ?? {}),
   issueTemplate: (payload) => ipcRenderer.invoke('app:issueTemplate', payload ?? {}),
+  openIssuePage: (payload) => ipcRenderer.invoke('app:openIssuePage', payload ?? {}),
+  submitIssue: (payload) => ipcRenderer.invoke('app:submitIssue', payload ?? {}),
   appChangelog: () => ipcRenderer.invoke('app:changelog'),
   openReleaseAsset: (url) => ipcRenderer.invoke('app:openReleaseAsset', { url })
 };

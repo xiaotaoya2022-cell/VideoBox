@@ -74,6 +74,9 @@ export default function App() {
       {/* 离线状态提示（全局） */}
       <OfflineBanner />
 
+      {/* 底部无色毛玻璃渐隐层：遮住滚动到 Dock 后方的内容，避免遮挡/重叠 */}
+      <div className="sg-dock-scrim" aria-hidden="true" />
+
       {/* 底部弹簧悬浮 Dock */}
       <SpatialDock />
 

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 查看更新日志与下载最新版本
+    url: https://github.com/xiaotaoya2022-cell/VideoBox/releases
+    about: 下载在线/离线安装包，查看每个版本的更新说明与校验和
+  - name: 常见环境问题说明
+    url: https://github.com/xiaotaoya2022-cell/VideoBox#readme
+    about: yt-dlp、FFmpeg、预览与反馈方式说明

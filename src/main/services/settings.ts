@@ -108,7 +108,8 @@ export function defaultSettings(): AppSettings {
     shortcuts: { ...DEFAULT_SHORTCUTS },
     reduceMotion: 'system',
     updateChannel: 'stable',
-    autoCheckUpdates: true
+    autoCheckUpdates: true,
+    githubFeedbackToken: ''
   };
 }
 
@@ -145,7 +146,8 @@ function transformSecrets(settings: AppSettings, mode: 'encrypt' | 'decrypt'): A
   const copy: AppSettings = {
     ...settings,
     asrCloudApiKey: fn(settings.asrCloudApiKey),
-    llmApiKey: fn(settings.llmApiKey)
+    llmApiKey: fn(settings.llmApiKey),
+    githubFeedbackToken: fn(settings.githubFeedbackToken)
   };
   if (settings.providers) {
     const p: ProvidersConfig = { ...defaultProviders(), ...settings.providers };

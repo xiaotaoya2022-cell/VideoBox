@@ -10,6 +10,7 @@ import * as path from 'path';
 import type {
   ChangelogEntry,
   DiagnosticBundleResult,
+  IssueSubmitResult,
   IssueTemplateResult
 } from '../../shared/types';
 import { listDownloadTasks } from './db';
@@ -270,12 +271,98 @@ export function buildIssueTemplate(payload?: {
     ]
       .filter((l) => l !== '')
       .join('\n');
+    const safeTitle = redactSecrets(titlePrefix).slice(0, 120);
+    // GitHub 预填 URL 长度有限；正文只保留前 6000 字符，避免 shell/URL 过长导致系统打开失败
     const url = `https://github.com/${REPO}/issues/new?title=${encodeURIComponent(
-      titlePrefix.slice(0, 120)
-    )}&body=${encodeURIComponent(body.slice(0, 7000))}&labels=${encodeURIComponent('bug')}`;
-    return { ok: true, url };
+      safeTitle
+    )}&body=${encodeURIComponent(body.slice(0, 6000))}&labels=${encodeURIComponent('bug')}`;
+    return { ok: true, url, title: safeTitle, body };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** 用系统默认浏览器打开 GitHub 新建 Issue 预填页（不经过 2048 字符的通用外链校验） */
+export async function openIssuePageOnGithub(payload?: {
+  title?: string;
+  body?: string;
+  description?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const title = redactSecrets(payload?.title?.trim() || `[Bug] 问题反馈 · ${app.getVersion()}`).slice(0, 120);
+    const body = redactSecrets(payload?.body?.trim() || payload?.description?.trim() || '').slice(0, 6000);
+    const url = `https://github.com/${REPO}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(
+      body
+    )}&labels=${encodeURIComponent('bug')}`;
+    await shell.openExternal(url);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/**
+ * 直接通过 GitHub REST API 创建 Issue：
+ * POST /repos/{owner}/{repo}/issues，Authorization: Bearer <Token>。
+ * Token 由用户在设置中自愿提供（fine-grained PAT 需 Issues: Read and write，或 classic PAT 的 public_repo），本机加密保存。
+ */
+export async function submitIssueToGithub(payload: {
+  title?: string;
+  body?: string;
+  description?: string;
+}): Promise<IssueSubmitResult> {
+  const token = (getSettings().githubFeedbackToken || '').trim();
+  if (!token) {
+    return { ok: false, error: '未配置 GitHub Feedback Token。可打开 GitHub 预填页提交，或在下方填写 Token 后直接提交。' };
+  }
+  const title = redactSecrets(payload.title?.trim() || `[Bug] 问题反馈 · ${app.getVersion()}`).slice(0, 200);
+  const body = redactSecrets(payload.body?.trim() || payload.description?.trim() || '').slice(0, 60000);
+  if (!title.trim()) return { ok: false, error: 'Issue 标题不能为空' };
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000);
+    let res: Response;
+    try {
+      res = await fetch(`https://api.github.com/repos/${REPO}/issues`, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Bearer ${token}`,
+          'X-GitHub-Api-Version': '2022-11-28',
+          'Content-Type': 'application/json',
+          'User-Agent': 'VideoBox-Feedback'
+        },
+        body: JSON.stringify({ title, body, labels: ['bug'] }),
+        signal: ctrl.signal
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+    const data = (await res.json().catch(() => ({}))) as {
+      html_url?: string;
+      number?: number;
+      message?: string;
+      errors?: Array<{ message?: string; code?: string }>;
+    };
+    if (res.ok && data.html_url) {
+      return { ok: true, url: data.html_url, number: data.number };
+    }
+    const detail =
+      data.message +
+      (Array.isArray(data.errors) && data.errors.length ? `：${data.errors.map((e) => e.message || e.code || '').join('; ')}` : '');
+    if (res.status === 401) {
+      return { ok: false, error: 'GitHub Token 无效或已过期（401），请重新生成并保存。' };
+    }
+    if (res.status === 403) {
+      return { ok: false, error: `GitHub Token 权限不足（403）：${detail || '需要 public_repo 或 Issues: Read and write 权限'}` };
+    }
+    if (res.status === 422) {
+      return { ok: false, error: `GitHub 拒绝了该 Issue（422）：${detail || '请检查标题与正文'}` };
+    }
+    return { ok: false, error: `提交失败（HTTP ${res.status}）：${detail || '请稍后重试'}` };
+  } catch (e) {
+    const aborted = e instanceof Error && e.name === 'AbortError';
+    return { ok: false, error: aborted ? '提交超时，请检查网络或代理后重试。' : e instanceof Error ? e.message : String(e) };
   }
 }
 

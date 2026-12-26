@@ -165,7 +165,7 @@ interface AppCtxValue {
   mediaJobs: MediaJobView[];
   refreshMediaJobs: () => Promise<void>;
   diag: DiagnosticsReport | null;
-  refreshDiag: () => void;
+  refreshDiag: () => Promise<void>;
   dockConfig: DockNavItemConfig[];
 }
 
@@ -188,7 +188,7 @@ const AppCtx = createContext<AppCtxValue>({
   mediaJobs: [],
   refreshMediaJobs: async () => undefined,
   diag: null,
-  refreshDiag: () => undefined,
+  refreshDiag: async () => undefined,
   dockConfig: DEFAULT_DOCK_CONFIG
 });
 
@@ -258,11 +258,13 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const refreshDiag = useCallback(() => {
-    window.videobox
-      .diagnostics()
-      .then(setDiag)
-      .catch(() => setDiag(null));
+  const refreshDiag = useCallback(async () => {
+    try {
+      const r = await window.videobox.diagnostics();
+      setDiag(r);
+    } catch {
+      setDiag(null);
+    }
   }, []);
 
   useEffect(() => {

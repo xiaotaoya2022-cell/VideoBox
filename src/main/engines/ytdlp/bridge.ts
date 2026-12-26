@@ -68,18 +68,52 @@ export type BridgeEvent =
   | BridgeSubtitlesDoneEvent
   | BridgeErrorEvent;
 
-export const VENV_SCRIPTS_DIR = path.join(app.getAppPath(), '.venv-ytdlp', 'Scripts');
+/** 用户数据目录下的运行环境（安装后不会落在只读的 app.asar 里） */
+export function userYtdlpEnvDir(): string {
+  return path.join(app.getPath('userData'), 'runtime', 'ytdlp-env');
+}
+
+/** 解析 yt-dlp 运行环境 Scripts 目录：优先用户目录，其次开发态项目 venv */
+export function ytdlpScriptsDir(): string | null {
+  const candidates = [
+    path.join(userYtdlpEnvDir(), 'Scripts'),
+    path.join(app.getAppPath(), '.venv-ytdlp', 'Scripts')
+  ];
+  for (const dir of candidates) {
+    try {
+      if (fs.existsSync(path.join(dir, 'python.exe'))) return dir;
+    } catch {
+      // ignore
+    }
+  }
+  return null;
+}
+
+/** 检查 yt-dlp 是否真正可用：venv Python 存在且 site-packages 中已安装 yt_dlp */
+export function probeYtdlpEnv(): { ok: boolean; dir: string; python: string; detail: string } {
+  const dir = ytdlpScriptsDir() ?? path.join(userYtdlpEnvDir(), 'Scripts');
+  const python = path.join(dir, 'python.exe');
+  const envRoot = path.dirname(dir);
+  const pkg = path.join(envRoot, 'Lib', 'site-packages', 'yt_dlp');
+  const ok = fs.existsSync(python) && fs.existsSync(pkg);
+  return {
+    ok,
+    dir,
+    python,
+    detail: ok ? dir : '未安装 yt-dlp 解析内核'
+  };
+}
+
 export const BRIDGE_SCRIPT = app.isPackaged
   ? path.join(process.resourcesPath, 'yt_bridge', 'yt_bridge.py')
   : path.join(app.getAppPath(), 'yt_bridge', 'yt_bridge.py');
 
-/** 子进程环境：venv Scripts 前置到 PATH，使字面量 'python' 解析到项目 venv 解释器 */
+/** 子进程环境：yt-dlp venv Scripts 前置到 PATH，使字面量 'python' 解析到 venv 解释器 */
 export function buildChildEnv(): NodeJS.ProcessEnv {
-  const venvPython = path.join(VENV_SCRIPTS_DIR, 'python.exe');
-  const useVenv = fs.existsSync(venvPython);
+  const venvDir = ytdlpScriptsDir();
   const env: NodeJS.ProcessEnv = { ...process.env, PYTHONIOENCODING: 'utf-8' };
-  if (useVenv) {
-    env.PATH = VENV_SCRIPTS_DIR + path.delimiter + (process.env.PATH ?? '');
+  if (venvDir) {
+    env.PATH = venvDir + path.delimiter + (process.env.PATH ?? '');
   }
   return env;
 }
@@ -130,7 +164,10 @@ function spawnBridge(argv: string[], timeoutMs: number): SpawnedBridge {
     events: new EventEmitter(),
     stderrTail: ''
   };
-  const child = spawn('python', argv, {
+  const venvDir = ytdlpScriptsDir();
+  // 显式使用 venv 里的 python.exe，避免系统存在 WindowsApps 占位 python 时解析失败
+  const pythonExe = venvDir ? path.join(venvDir, 'python.exe') : 'python';
+  const child = spawn(pythonExe, argv, {
     windowsHide: true,
     shell: false,
     env: buildChildEnv()

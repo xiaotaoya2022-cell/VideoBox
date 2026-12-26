@@ -244,6 +244,8 @@ export interface AppSettings {
   updateChannel?: 'stable' | 'beta';
   /** 启动时自动检查更新（静默，不打断使用） */
   autoCheckUpdates?: boolean;
+  /** 可选：GitHub 反馈 Token（仅用于在应用内直接提交 Issue；本机 safeStorage 加密保存） */
+  githubFeedbackToken?: string;
 }
 
 export const DEFAULT_NAMING_TEMPLATE = '{platform}/{user_name}-{content}.{ext}';
@@ -505,8 +507,11 @@ export const IPC = {
   appOpenExternal: 'app:openExternal',
   appCreateDiagnosticBundle: 'app:createDiagnosticBundle',
   appIssueTemplate: 'app:issueTemplate',
+  appOpenIssuePage: 'app:openIssuePage',
+  appSubmitIssue: 'app:submitIssue',
   appChangelog: 'app:changelog',
   appOpenReleaseAsset: 'app:openReleaseAsset',
+  sysRepairEnvironment: 'sys:repairEnvironment',
   downloadRedo: 'download:redo',
   assetList: 'asset:list',
   assetUpdate: 'asset:update',
@@ -684,7 +689,23 @@ export interface DiagnosticBundleResult {
 export interface IssueTemplateResult {
   ok: boolean;
   url?: string;
+  title?: string;
+  body?: string;
   error?: string;
+}
+
+export interface IssueSubmitResult {
+  ok: boolean;
+  url?: string;
+  number?: number;
+  error?: string;
+}
+
+export interface EnvRepairResult {
+  ok: boolean;
+  message?: string;
+  error?: string;
+  log?: string;
 }
 
 export interface ChangelogEntry {
@@ -769,6 +790,8 @@ export interface DiagnosticsReport {
     key: string;
     label: string;
     ok: boolean;
+    /** 可选组件：未就绪不影响核心功能，不应显示为“环境有问题” */
+    optional?: boolean;
     detail: string;
     hint?: string;
   }>;
