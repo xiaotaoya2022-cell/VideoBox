@@ -63,12 +63,30 @@ import {
   runCreatorBatchTask
 } from '../services/aiWorkflow';
 import { runAiMediaTask } from '../services/cloudTools';
-import { listAssets, updateAsset, deleteAsset, exportAssets } from '../services/assets';
+import { listAssets, updateAsset, deleteAsset, exportAssets, ensureAssetThumbnail } from '../services/assets';
 import { getPrivacyReport, clearPrivacyTarget } from '../services/privacy';
 import { createDiagnosticBundle, buildIssueTemplate, getChangelog, openExternalSafe } from '../services/diagnostics';
 import { workerManager } from '../services/worker';
 import { aria2ToolDir, ffmpegToolDir } from '../util/proc';
 import { IPC, type DiagnosticsReport } from '../../shared/types';
+import { normalizeCoverUrl } from '../../shared/mediaUrl';
+
+/** 递归把持久化解析快照中的封面地址升级为 https（CSP 仅允许 https 图片） */
+function normalizeCoverFieldsDeep(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map((x) => normalizeCoverFieldsDeep(x));
+  if (node && typeof node === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+      if ((k === 'coverUrl' || k === 'cover' || k === 'poster' || k === 'thumbnail') && typeof v === 'string') {
+        out[k] = normalizeCoverUrl(v) ?? v;
+      } else {
+        out[k] = normalizeCoverFieldsDeep(v);
+      }
+    }
+    return out;
+  }
+  return node;
+}
 
 const MEDIA_OPS = [
   'convert',
@@ -1172,7 +1190,7 @@ function registerAppAndDiagnosticsIpc(): void {
     try {
       const raw = fs.readFileSync(parseStateFile(), 'utf-8');
       const obj = JSON.parse(raw) as unknown;
-      return obj && typeof obj === 'object' ? obj : null;
+      return obj && typeof obj === 'object' ? normalizeCoverFieldsDeep(obj) : null;
     } catch {
       return null;
     }
@@ -1404,6 +1422,12 @@ function registerAssetPrivacyIpc(): void {
   ipcMain.handle(IPC.assetExport, (_e, payload: unknown) => {
     const { ids } = z.object({ ids: z.array(z.string()).optional() }).parse(payload ?? {});
     return exportAssets(ids);
+  });
+  ipcMain.handle(IPC.assetEnsureThumb, (_e, payload: unknown) => {
+    const req = z
+      .object({ localPath: z.string().min(1).max(4096), atSec: z.number().nonnegative().max(86400).optional() })
+      .parse(payload);
+    return ensureAssetThumbnail(req.localPath, req.atSec);
   });
   ipcMain.handle(IPC.privacyReport, () => getPrivacyReport());
   ipcMain.handle(IPC.privacyClear, async (_e, payload: unknown) => {

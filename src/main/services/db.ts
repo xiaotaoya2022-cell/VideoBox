@@ -4,6 +4,7 @@
 import Database from 'better-sqlite3';
 import * as path from 'path';
 import { app } from 'electron';
+import { normalizeCoverUrl } from '../../shared/mediaUrl';
 import type {
   AiMediaTaskRow,
   AssetRow,
@@ -510,7 +511,7 @@ function mapDownloadRow(r: Record<string, unknown>): DownloadTaskRow {
     speed: Number(r.speed ?? 0),
     eta: Number(r.eta ?? 0),
     error: (r.error as string | null) ?? null,
-    coverUrl: (r.cover_url as string | null) ?? null,
+    coverUrl: normalizeCoverUrl(r.cover_url as string | null),
     sourceUrl: (r.source_url as string | null) ?? null,
     startedAt: r.started_at ? Number(r.started_at) : null,
     finishedAt: r.finished_at ? Number(r.finished_at) : null,
@@ -618,7 +619,7 @@ function mapSummaryRow(r: Record<string, unknown>): SummaryRecordRow {
     sourceType: String(r.source_type ?? 'url') as SummaryRecordRow['sourceType'],
     sourceRef: String(r.source_ref ?? ''),
     videoPath: (r.video_path as string | null) ?? null,
-    coverUrl: (r.cover_url as string | null) ?? null,
+    coverUrl: normalizeCoverUrl(r.cover_url as string | null),
     platform: (r.platform as string | null) ?? null,
     durationSec: Number(r.duration_sec ?? 0),
     transcript: parseJsonSafe(r.transcript_json, []),
@@ -867,7 +868,7 @@ function mapAsset(r: Record<string, unknown>): AssetRow {
     platform: (r.platform as string | null) ?? null,
     uploader: (r.uploader as string | null) ?? null,
     sourceUrl: (r.source_url as string | null) ?? null,
-    coverUrl: (r.cover_url as string | null) ?? null,
+    coverUrl: normalizeCoverUrl(r.cover_url as string | null),
     mediaKind,
     fileType: String(r.file_type ?? 'video'),
     localPath: String(r.local_path ?? ''),

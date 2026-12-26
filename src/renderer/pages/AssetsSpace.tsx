@@ -2,7 +2,7 @@
  * 素材资产库（产出阶段）：所有下载完成的产物自动沉淀为可检索、可标注、可交接的素材。
  * 第一性原理：下载不是终点，「找到并能立刻用于下一步」才是。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { App as AntApp, Button, Checkbox, Input, Modal, Popconfirm, Select, Tag, Tooltip } from 'antd';
 import {
   DeleteOutlined,
@@ -77,6 +77,24 @@ export default function AssetsSpace() {
   const [previewText, setPreviewText] = useState('');
   const [previewError, setPreviewError] = useState('');
   const [busy, setBusy] = useState(false);
+  // 本地视频截帧缩略图：远端封面缺失/失效时兜底
+  const [localThumbs, setLocalThumbs] = useState<Record<string, string>>({});
+  const [failedCovers, setFailedCovers] = useState<Set<string>>(() => new Set());
+  const thumbRequested = useRef<Set<string>>(new Set());
+
+  const requestLocalThumb = useCallback((a: AssetRow): void => {
+    if (a.mediaKind !== 'video' || a.exists === false) return;
+    if (thumbRequested.current.has(a.id)) return;
+    thumbRequested.current.add(a.id);
+    window.videobox
+      .assetEnsureThumb({ localPath: a.localPath, atSec: a.durationSec ?? undefined })
+      .then((res) => {
+        if (res.ok && res.path) {
+          setLocalThumbs((prev) => ({ ...prev, [a.id]: vbMediaUrl(res.path!) }));
+        }
+      })
+      .catch(() => undefined);
+  }, []);
 
   const load = useCallback(async (showLoading = true): Promise<void> => {
     if (showLoading) setLoading(true);
@@ -110,6 +128,16 @@ export default function AssetsSpace() {
   useEffect(() => {
     void load(false);
   }, [doneCount, load]);
+
+  // 没有远端封面的视频自动用本地文件截帧生成缩略图（结果按文件路径缓存，只生成一次）
+  useEffect(() => {
+    if (!data) return;
+    for (const a of data.items) {
+      if (a.mediaKind === 'video' && a.exists !== false && !a.coverUrl) {
+        requestLocalThumb(a);
+      }
+    }
+  }, [data, requestLocalThumb]);
 
   useEffect(() => {
     if (!preview) return undefined;
@@ -399,12 +427,14 @@ export default function AssetsSpace() {
           {filtered.map((a) => {
             const isSel = selected.has(a.id);
             const missing = a.exists === false;
-            const coverSrc =
-              (a.mediaKind === 'video' || a.mediaKind === 'image') && a.coverUrl
+            const localThumb = localThumbs[a.id];
+            const remoteCover =
+              (a.mediaKind === 'video' || a.mediaKind === 'image') && a.coverUrl && !failedCovers.has(a.id)
                 ? a.coverUrl
                 : a.mediaKind === 'image' && !missing
                   ? vbMediaUrl(a.localPath)
                   : '';
+            const coverSrc = localThumb || remoteCover;
             return (
               <article key={a.id} className={`asset-card ${isSel ? 'selected' : ''} ${missing ? 'missing' : ''}`} data-vb-list-row="true">
                 <div
@@ -428,9 +458,15 @@ export default function AssetsSpace() {
                       alt=""
                       loading="lazy"
                       referrerPolicy="no-referrer"
-                      onError={(e) => {
-                        // 远端封面失效/防盗链时回退到类型占位图标，不显示破图
-                        e.currentTarget.style.display = 'none';
+                      onError={() => {
+                        // 远端封面失效/防盗链被拦截时，切换为本地视频截帧缩略图；图片则回退到类型占位图标
+                        setFailedCovers((prev) => {
+                          if (prev.has(a.id)) return prev;
+                          const next = new Set(prev);
+                          next.add(a.id);
+                          return next;
+                        });
+                        requestLocalThumb(a);
                       }}
                     />
                   ) : null}

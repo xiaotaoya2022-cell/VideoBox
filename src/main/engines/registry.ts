@@ -9,6 +9,7 @@ import { douyinMobileParse } from './douyinMobile';
 import { bridgeParse, BridgeError, type BridgeOptions } from './ytdlp/bridge';
 import type { Engine, ParseCtx } from './types';
 import type { ParseResult } from '../../shared/types';
+import { normalizeCoverUrl } from '../../shared/mediaUrl';
 
 export function detectPlatform(url: string): string {
   let host = '';
@@ -97,7 +98,7 @@ async function tryYtdlp(url: string, ctx: ParseCtx, bridgeOpts: BridgeOptions): 
       platform: platformLabel(meta.platform),
       canonicalUrl: meta.canonicalUrl,
       title: meta.title,
-      coverUrl: meta.coverUrl,
+      coverUrl: normalizeCoverUrl(meta.coverUrl) ?? undefined,
       durationSec: meta.durationSec,
       uploader: meta.uploader,
       videoId: meta.videoId,

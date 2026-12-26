@@ -4,6 +4,9 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
+import * as crypto from 'crypto';
+import { spawn } from 'child_process';
+import { app } from 'electron';
 import type {
   AssetListResult,
   AssetRow,
@@ -21,6 +24,8 @@ import {
 } from './db';
 import { getSettings } from './settings';
 import { classifyAssetMediaKind } from '../../shared/assetKind';
+import { normalizeCoverUrl } from '../../shared/mediaUrl';
+import { buildEnvWithPaths, ffmpegToolDir } from '../util/proc';
 
 function extOf(p: string): string {
   const e = path.extname(p || '').replace(/^\./, '').toLowerCase();
@@ -42,7 +47,7 @@ function parseMeta(row: DownloadTaskRow): {
   height: number | null;
 } {
   let uploader: string | null = null;
-  let coverUrl: string | null = row.coverUrl ?? null;
+  let coverUrl: string | null = normalizeCoverUrl(row.coverUrl);
   let platform: string | null = null;
   let title = row.title || path.basename(row.savePath || '未命名素材');
   let durationSec: number | null = null;
@@ -54,7 +59,7 @@ function parseMeta(row: DownloadTaskRow): {
       if (task?.resultJson) {
         const pr = JSON.parse(task.resultJson) as ParseResult;
         uploader = pr.uploader ?? null;
-        coverUrl = coverUrl || pr.coverUrl || null;
+        coverUrl = normalizeCoverUrl(coverUrl || pr.coverUrl || null);
         platform = pr.platform || task.platform || null;
         if (!row.title && pr.title) title = pr.title;
         durationSec = typeof pr.durationSec === 'number' ? pr.durationSec : null;
@@ -149,6 +154,8 @@ export function listAssets(): AssetListResult {
       ...r,
       ext: ext || null,
       mediaKind,
+      // 历史数据里的 http 封面统一升级 https（CSP 仅允许 https 图片）
+      coverUrl: normalizeCoverUrl(r.coverUrl),
       // 非音视频素材不继承解析记录里的视频时长（如 zip 文件被错误带上视频时长）
       durationSec: mediaKind === 'video' || mediaKind === 'audio' ? r.durationSec : null,
       exists
@@ -214,6 +221,79 @@ export function updateAsset(
 
 export function deleteAsset(id: string): boolean {
   return deleteAssetRow(id);
+}
+
+// ---------------------------------------------------------------------------
+// 本地视频缩略图兜底：远端封面缺失/失效/绕过防盗链失败时，用 FFmpeg 从本地文件截帧并缓存
+// ---------------------------------------------------------------------------
+let thumbChain: Promise<unknown> = Promise.resolve();
+
+function runFfmpegThumb(file: string, out: string, seekSec: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const dir = ffmpegToolDir();
+    const env = buildEnvWithPaths({ pathPrepend: dir ? [dir] : [] });
+    let done = false;
+    const finish = (ok: boolean): void => {
+      if (done) return;
+      done = true;
+      resolve(ok);
+    };
+    try {
+      const child = spawn(
+        'ffmpeg',
+        ['-y', '-ss', String(seekSec), '-i', file, '-frames:v', '1', '-vf', 'scale=640:-2', '-q:v', '4', out],
+        { windowsHide: true, shell: false, env }
+      );
+      child.on('error', () => finish(false));
+      child.on('close', (code) => finish(code === 0));
+    } catch {
+      finish(false);
+    }
+  });
+}
+
+export function ensureAssetThumbnail(
+  localPath: string,
+  atSec?: number
+): Promise<{ ok: boolean; path?: string; error?: string }> {
+  return (async () => {
+    try {
+      const abs = path.resolve(localPath || '');
+      if (!abs || !fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+        return { ok: false, error: '素材文件不存在' };
+      }
+      const ext = extOf(abs);
+      const kind = classifyAssetMediaKind('', ext);
+      if (kind === 'image') return { ok: true, path: abs };
+      if (kind !== 'video') return { ok: false, error: '该素材类型无视频缩略图' };
+      const st = fs.statSync(abs);
+      const dir = path.join(app.getPath('userData'), 'asset-thumbs');
+      fs.mkdirSync(dir, { recursive: true });
+      const key = crypto
+        .createHash('sha1')
+        .update(`${abs}|${st.size}|${Math.floor(st.mtimeMs)}`)
+        .digest('hex')
+        .slice(0, 24);
+      const out = path.join(dir, `${key}.jpg`);
+      if (fs.existsSync(out) && fs.statSync(out).size > 100) {
+        return { ok: true, path: out };
+      }
+      const job = thumbChain.then(async () => {
+        if (fs.existsSync(out) && fs.statSync(out).size > 100) return { ok: true, path: out };
+        const seek = typeof atSec === 'number' && atSec > 0 ? Math.min(1.5, Math.max(0.3, atSec * 0.1)) : 1;
+        let ok = await runFfmpegThumb(abs, out, seek);
+        if (!ok || !fs.existsSync(out) || fs.statSync(out).size <= 100) {
+          ok = await runFfmpegThumb(abs, out, 0);
+        }
+        if (ok && fs.existsSync(out) && fs.statSync(out).size > 100) return { ok: true, path: out };
+        return { ok: false, error: '本地视频截帧失败（可能缺少 FFmpeg 或视频编码不支持）' };
+      });
+      thumbChain = job.catch(() => undefined);
+      return job;
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  })();
 }
 
 export function exportAssets(ids?: string[]): { ok: boolean; path?: string; count: number; error?: string } {

@@ -106,6 +106,7 @@ export interface VideoBoxApi {
   assetTags(req: { id: string; add?: string; remove?: string }): Promise<unknown>;
   assetDelete(req: { id: string }): Promise<{ ok: boolean }>;
   assetExport(req?: { ids?: string[] }): Promise<{ ok: boolean; path?: string; error?: string; count?: number }>;
+  assetEnsureThumb(req: { localPath: string; atSec?: number }): Promise<{ ok: boolean; path?: string; error?: string }>;
   privacyReport(): Promise<PrivacyReport>;
   privacyClear(target: PrivacyClearTarget): Promise<PrivacyClearResult>;
   workerStatus(): Promise<WorkerStatus>;
@@ -385,6 +386,7 @@ const api: VideoBoxApi = {
   assetTags: (req) => ipcRenderer.invoke('asset:tags', req),
   assetDelete: (req) => ipcRenderer.invoke('asset:delete', req),
   assetExport: (req) => ipcRenderer.invoke('asset:export', req ?? {}),
+  assetEnsureThumb: (req) => ipcRenderer.invoke('asset:ensureThumb', req),
   privacyReport: () => ipcRenderer.invoke('privacy:report'),
   privacyClear: (target) => ipcRenderer.invoke('privacy:clear', { target }),
   workerStatus: () => ipcRenderer.invoke('worker:status'),

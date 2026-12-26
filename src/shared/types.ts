@@ -512,6 +512,7 @@ export const IPC = {
   assetUpdate: 'asset:update',
   assetDelete: 'asset:delete',
   assetExport: 'asset:export',
+  assetEnsureThumb: 'asset:ensureThumb',
   assetTags: 'asset:tags',
   privacyReport: 'privacy:report',
   privacyClear: 'privacy:clear',
