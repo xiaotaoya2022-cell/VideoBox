@@ -4,23 +4,13 @@
  */
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { App as AntApp, Input } from 'antd';
-import {
-  CompassOutlined,
-  DownloadOutlined,
-  FileImageOutlined,
-  FileTextOutlined,
-  FolderOpenOutlined,
-  LinkOutlined,
-  PictureOutlined,
-  RobotOutlined,
-  ScissorOutlined,
-  SubnodeOutlined
-} from '@ant-design/icons';
+
 import { useAppStore } from '../theme';
 import { extractUrls, firstUrl } from '../utils/extract';
 import { fmtBytes } from '../components/format';
 import { PLATFORM_LOGOS, type PlatformLogoKey } from '../components/platformLogos';
 import { prewarmParseShockwave, triggerParseShockwave } from '../utils/parseShockwave';
+import { VbIcon } from '../components/VbIcons';
 
 const QUICK_SITES: Array<{ name: string; url: string; key: PlatformLogoKey }> = [
   { name: '抖音', url: 'https://www.douyin.com/', key: 'douyin' },
@@ -201,7 +191,7 @@ export default function HomeSpace() {
       key: 'downloader',
       span: 'sg-span-6',
       tone: '',
-      icon: <DownloadOutlined />,
+      icon: <VbIcon name="download" />,
       title: t('社媒下载器', 'Social Downloader'),
       desc: t(
         '单视频、批量、主页、列表与内置嗅探浏览器，抖音支持免 Cookie 无水印直解。',
@@ -215,7 +205,7 @@ export default function HomeSpace() {
       key: 'copywriting',
       span: 'sg-span-3',
       tone: 'tone-violet',
-      icon: <FileTextOutlined />,
+      icon: <VbIcon name="document" />,
       title: t('视频提取文案', 'Copywriting & ASR'),
       desc: t(
         '优先提取官方字幕，无字幕自动回退本地 Whisper 或云端 ASR，支持博主批量提取。',
@@ -228,7 +218,7 @@ export default function HomeSpace() {
       key: 'summary',
       span: 'sg-span-3',
       tone: 'tone-green',
-      icon: <RobotOutlined />,
+      icon: <VbIcon name="sparkle" />,
       title: t('AI 总结问答', 'AI Summary & Q&A'),
       desc: t(
         '视频播放器与时间戳逐字稿联动，支持一键截帧插入笔记与多轮溯源对话。',
@@ -241,7 +231,7 @@ export default function HomeSpace() {
       key: 'subtitle',
       span: 'sg-span-3',
       tone: 'tone-amber',
-      icon: <SubnodeOutlined />,
+      icon: <VbIcon name="captions" />,
       title: t('字幕编辑器', 'Subtitle Editor'),
       desc: t(
         '音频波形打轴、双语实时样式预览、AI 批量翻译与 FFmpeg 硬/软字幕压制。',
@@ -254,7 +244,7 @@ export default function HomeSpace() {
       key: 'avtools',
       span: 'sg-span-6',
       tone: 'tone-slate',
-      icon: <ScissorOutlined />,
+      icon: <VbIcon name="scissors" />,
       title: t('音视频工具箱', 'AV Workbench'),
       desc: t(
         '三栏批处理、多步 Pipeline 串联、音视频/图音合并及双引擎去文字擦除。',
@@ -268,7 +258,7 @@ export default function HomeSpace() {
       key: 'imagetools',
       span: 'sg-span-3',
       tone: '',
-      icon: <FileImageOutlined />,
+      icon: <VbIcon name="image" />,
       title: t('图片工具', 'Image Studio'),
       desc: t(
         '图片翻译、画笔涂抹擦除、超清修复、转动漫及离线高速批量压图转换。',
@@ -335,7 +325,7 @@ export default function HomeSpace() {
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
               <span className="sg-icon-box">
-                <LinkOutlined />
+                <VbIcon name="link" />
               </span>
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontWeight: 700, fontSize: 15, letterSpacing: '-0.01em', color: 'var(--sg-text)' }}>
@@ -371,7 +361,7 @@ export default function HomeSpace() {
                   allowClear
                   size="large"
                   data-testid="home-universal-input"
-                  prefix={<LinkOutlined style={{ color: 'var(--sg-text-3)', fontSize: 15 }} />}
+                  prefix={<VbIcon name="link" size={15} style={{ color: 'var(--sg-text-3)' }} />}
                   placeholder={t(
                     '粘贴分享文案、视频链接、磁力链接，或拖入本地音视频/图片…',
                     'Paste share text, video URLs, magnet links, or drop local files...'
@@ -431,18 +421,18 @@ export default function HomeSpace() {
                 style={{ color: 'var(--sg-accent)', borderColor: 'var(--sg-accent-border)' }}
                 onClick={() => navigate('downloader', 'browser')}
               >
-                <CompassOutlined />
+                <VbIcon name="compass" />
                 <span>{t('嗅探浏览器', 'Browser')}</span>
               </span>
             </div>
 
             <div style={{ display: 'flex', gap: 6 }}>
               <span className="sg-chip" onClick={() => void pickLocalAndRoute('avtools')}>
-                <FolderOpenOutlined />
+                <VbIcon name="folderOpen" />
                 {t('导入音视频', 'Import AV')}
               </span>
               <span className="sg-chip" onClick={() => void pickLocalAndRoute('imagetools')}>
-                <PictureOutlined />
+                <VbIcon name="image" />
                 {t('导入图片', 'Import Image')}
               </span>
             </div>
@@ -631,7 +621,7 @@ export default function HomeSpace() {
             }}
           >
             <span className="sg-icon-box tone-slate">
-              <DownloadOutlined />
+              <VbIcon name="download" />
             </span>
             <div style={{ fontSize: 13, color: 'var(--sg-text-2)' }}>
               {t('暂无下载记录，粘贴链接开始第一个任务。', 'No downloaded assets yet. Paste a link to start.')}

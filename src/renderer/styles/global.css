@@ -4279,3 +4279,195 @@ textarea.ant-input.sg-well-input:focus,
 .vb-batch-control { flex: none; display: flex; align-items: center; gap: 8px; }
 .vb-batch-hint { font-size: 11.5px; color: var(--sg-text-2); white-space: nowrap; }
 .vb-batch-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; flex-wrap: wrap; }
+
+/* ==========================================================================
+   v2.2.1 自绘动态图标系统（VB Icon System）
+   - 所有手绘 SVG 图标拆分可动分组，hover / focus-visible 时通过 --vb-ic-hover 驱动语义化微动效
+   - 同时为未替换的 AntD SVG 图标提供同一套交互式悬停反馈（按钮 / 列表行 / 标签触发）
+   ========================================================================== */
+.vb-ic {
+  --vb-ic-hover: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--vb-ic-size, 16px);
+  height: var(--vb-ic-size, 16px);
+  flex: none;
+  color: currentColor;
+  vertical-align: middle;
+  line-height: 0;
+}
+.vb-ic svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+  transition: transform 300ms var(--vb-spring, cubic-bezier(0.34, 1.56, 0.64, 1)), color 160ms ease;
+  transform: scale(calc(1 + var(--vb-ic-hover, 0) * 0.045));
+}
+.vb-ic * {
+  transition: transform 320ms var(--vb-spring, cubic-bezier(0.34, 1.56, 0.64, 1)), opacity 180ms ease;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+/* hover 触发源：直接悬停图标，或悬停任何交互容器（按钮/标签/列表行等） */
+:is(
+  button,
+  a,
+  [role='button'],
+  .ant-btn,
+  .sg-pill-btn,
+  .sg-chip,
+  .sg-win-wrap,
+  .sg-dock-item,
+  .sg-rail-phase,
+  .sg-rail-subspace,
+  .sg-rail-collapse,
+  .sg-rail-settings,
+  .sg-rail-item,
+  .sg-rail-asset,
+  .sg-task-act,
+  .sg-split-main,
+  .sg-split-arrow,
+  .vb-prompt-row,
+  .vb-batch-row,
+  .vb-diag-row,
+  .sg-well[data-vb-list-row]
+):hover .vb-ic,
+.vb-ic:hover {
+  --vb-ic-hover: 1;
+}
+:is(button, a, [role='button'], .ant-btn, .sg-pill-btn, .sg-dock-item, .sg-rail-phase, .sg-rail-subspace, .sg-rail-collapse, .sg-rail-settings, .sg-rail-item, .sg-rail-asset):focus-visible .vb-ic {
+  --vb-ic-hover: 0.85;
+}
+
+/* --- 语义化微动效：每个图标各自动作，不再千篇一律 --- */
+.vb-ic-home .vb-ic-roof { transform: translateY(calc(var(--vb-ic-hover, 0) * -1.4px)); }
+.vb-ic-home .vb-ic-door { transform: scaleY(calc(1 + var(--vb-ic-hover, 0) * 0.12)); }
+
+.vb-ic-download .vb-ic-arrow { transform: translateY(calc(var(--vb-ic-hover, 0) * 2.2px)); }
+.vb-ic-download .vb-ic-tray { transform: scaleX(calc(1 + var(--vb-ic-hover, 0) * 0.06)); }
+
+.vb-ic-document .vb-ic-frame { transform: rotate(calc(var(--vb-ic-hover, 0) * -3deg)); }
+.vb-ic-document .vb-ic-lines { transform: translateX(calc(var(--vb-ic-hover, 0) * 1.4px)); }
+
+.vb-ic-sparkle .vb-ic-star { transform: rotate(calc(var(--vb-ic-hover, 0) * 28deg)) scale(calc(1 + var(--vb-ic-hover, 0) * 0.12)); }
+.vb-ic-sparkle .vb-ic-star2 { transform: rotate(calc(var(--vb-ic-hover, 0) * -24deg)) translateY(calc(var(--vb-ic-hover, 0) * -1px)); }
+
+.vb-ic-captions .vb-ic-bar1 { transform: scaleX(calc(1 + var(--vb-ic-hover, 0) * 0.14)); }
+.vb-ic-captions .vb-ic-bar2 { transform: scaleX(calc(1 - var(--vb-ic-hover, 0) * 0.07)); }
+
+.vb-ic-scissors .vb-ic-blade1 { transform: rotate(calc(var(--vb-ic-hover, 0) * 10deg)); }
+.vb-ic-scissors .vb-ic-blade2 { transform: rotate(calc(var(--vb-ic-hover, 0) * -10deg)); }
+.vb-ic-scissors .vb-ic-circles { transform: translateX(calc(var(--vb-ic-hover, 0) * -0.9px)); }
+
+.vb-ic-image .vb-ic-frame { transform: rotate(calc(var(--vb-ic-hover, 0) * -2.5deg)); }
+.vb-ic-image .vb-ic-sun { transform: scale(calc(1 + var(--vb-ic-hover, 0) * 0.3)); }
+.vb-ic-image .vb-ic-mountain { transform: translateY(calc(var(--vb-ic-hover, 0) * -1.2px)); }
+
+.vb-ic-folder .vb-ic-lid { transform: rotate(calc(var(--vb-ic-hover, 0) * -8deg)) translateY(calc(var(--vb-ic-hover, 0) * -0.8px)); }
+.vb-ic-folder .vb-ic-folder { transform: scale(calc(1 + var(--vb-ic-hover, 0) * 0.02)); }
+
+.vb-ic-folderOpen .vb-ic-lid { transform: rotate(calc(var(--vb-ic-hover, 0) * -5deg)) translateY(calc(var(--vb-ic-hover, 0) * 0.8px)); }
+.vb-ic-folderOpen .vb-ic-arrow { transform: translateX(calc(var(--vb-ic-hover, 0) * 1.8px)); }
+
+.vb-ic-settings .vb-ic-gear { transform: rotate(calc(var(--vb-ic-hover, 0) * 42deg)); }
+.vb-ic-settings .vb-ic-gear-core { transform: rotate(calc(var(--vb-ic-hover, 0) * -18deg)); }
+
+.vb-ic-compass .vb-ic-needle { transform: rotate(calc(var(--vb-ic-hover, 0) * 32deg)); }
+.vb-ic-compass .vb-ic-ring { transform: rotate(calc(var(--vb-ic-hover, 0) * -8deg)); }
+
+.vb-ic-search .vb-ic-lens { transform: rotate(calc(var(--vb-ic-hover, 0) * -9deg)) scale(calc(1 + var(--vb-ic-hover, 0) * 0.07)); }
+
+.vb-ic-globe .vb-ic-meridians { transform: scaleX(calc(1 - var(--vb-ic-hover, 0) * 0.14)); }
+
+.vb-ic-sunmoon .vb-ic-rays { transform: rotate(calc(var(--vb-ic-hover, 0) * 45deg)) scale(calc(1 + var(--vb-ic-hover, 0) * 0.08)); }
+.vb-ic-sunmoon .vb-ic-core { transform: scale(calc(1 + var(--vb-ic-hover, 0) * 0.08)); }
+
+.vb-ic-minimize .vb-ic-line { transform: translateX(calc(var(--vb-ic-hover, 0) * -1.2px)) scaleX(calc(1 - var(--vb-ic-hover, 0) * 0.12)); }
+.vb-ic-maximize .vb-ic-frame { transform: scale(calc(1 + var(--vb-ic-hover, 0) * 0.09)); }
+.vb-ic-restore .vb-ic-back { transform: translate(calc(var(--vb-ic-hover, 0) * 1px), calc(var(--vb-ic-hover, 0) * -1px)); }
+.vb-ic-restore .vb-ic-front { transform: translate(calc(var(--vb-ic-hover, 0) * -1px), calc(var(--vb-ic-hover, 0) * 1px)); }
+.vb-ic-lite .vb-ic-arrow { transform: translateX(calc(var(--vb-ic-hover, 0) * 2px)); }
+.vb-ic-lite .vb-ic-bar { opacity: calc(1 - var(--vb-ic-hover, 0) * 0.35); }
+
+.vb-ic-close .vb-ic-x { transform: rotate(calc(var(--vb-ic-hover, 0) * 90deg)); }
+
+.vb-ic-chevronDown .vb-ic-chev { transform: translateY(calc(var(--vb-ic-hover, 0) * 1.6px)); }
+.vb-ic-chevronRight .vb-ic-chev { transform: translateX(calc(var(--vb-ic-hover, 0) * 1.6px)); }
+.vb-ic-chevronLeft .vb-ic-chev { transform: translateX(calc(var(--vb-ic-hover, 0) * -1.6px)); }
+
+.vb-ic-check .vb-ic-tick { transform: scale(calc(1 + var(--vb-ic-hover, 0) * 0.18)); }
+.vb-ic-pause .vb-ic-bar1 { transform: translateX(calc(var(--vb-ic-hover, 0) * -1px)); }
+.vb-ic-pause .vb-ic-bar2 { transform: translateX(calc(var(--vb-ic-hover, 0) * 1px)); }
+.vb-ic-play .vb-ic-tri { transform: translateX(calc(var(--vb-ic-hover, 0) * 1px)) scale(calc(1 + var(--vb-ic-hover, 0) * 0.08)); }
+.vb-ic-clock .vb-ic-hands { transform: rotate(calc(var(--vb-ic-hover, 0) * 28deg)); }
+.vb-ic-info .vb-ic-mark { transform: scale(calc(1 + var(--vb-ic-hover, 0) * 0.16)); }
+
+.vb-ic-sliders .vb-ic-knob1 { transform: translateX(calc(var(--vb-ic-hover, 0) * 2px)); }
+.vb-ic-sliders .vb-ic-knob2 { transform: translateX(calc(var(--vb-ic-hover, 0) * -2px)); }
+.vb-ic-sliders .vb-ic-knob3 { transform: translateX(calc(var(--vb-ic-hover, 0) * 1.6px)); }
+
+.vb-ic-wrench .vb-ic-tool { transform: rotate(calc(var(--vb-ic-hover, 0) * -22deg)); }
+.vb-ic-shield .vb-ic-tick { transform: scale(calc(1 + var(--vb-ic-hover, 0) * 0.18)); }
+.vb-ic-bug .vb-ic-bug { transform: rotate(calc(var(--vb-ic-hover, 0) * 9deg)) translateY(calc(var(--vb-ic-hover, 0) * -1px)); }
+
+.vb-ic-copy .vb-ic-back { transform: translate(calc(var(--vb-ic-hover, 0) * -1.2px), calc(var(--vb-ic-hover, 0) * 1.2px)); }
+.vb-ic-copy .vb-ic-front { transform: translate(calc(var(--vb-ic-hover, 0) * 1.1px), calc(var(--vb-ic-hover, 0) * -1.1px)); }
+.vb-ic-trash .vb-ic-lid { transform: translateY(calc(var(--vb-ic-hover, 0) * -1.8px)) rotate(calc(var(--vb-ic-hover, 0) * -9deg)); }
+.vb-ic-trash .vb-ic-body { transform: rotate(calc(var(--vb-ic-hover, 0) * 2deg)); }
+.vb-ic-refresh .vb-ic-arc { transform: rotate(calc(var(--vb-ic-hover, 0) * 75deg)); }
+
+.vb-ic-cloudDownload .vb-ic-cloud { transform: translateY(calc(var(--vb-ic-hover, 0) * -1px)); }
+.vb-ic-cloudDownload .vb-ic-arrow { transform: translateY(calc(var(--vb-ic-hover, 0) * 1.8px)); }
+.vb-ic-link .vb-ic-link1 { transform: translate(calc(var(--vb-ic-hover, 0) * 1px), calc(var(--vb-ic-hover, 0) * -1px)); }
+.vb-ic-link .vb-ic-link2 { transform: translate(calc(var(--vb-ic-hover, 0) * -1px), calc(var(--vb-ic-hover, 0) * 1px)); }
+
+/* --- 未替换的 AntD SVG 图标：统一交互式悬停微动效 --- */
+.anticon {
+  transition: transform 280ms var(--vb-spring, cubic-bezier(0.34, 1.56, 0.64, 1)), color 160ms ease;
+}
+:is(
+  button,
+  a,
+  [role='button'],
+  .ant-btn,
+  .sg-pill-btn,
+  .sg-chip,
+  .sg-task-act,
+  .sg-split-main,
+  .sg-split-arrow,
+  .vb-prompt-row,
+  .vb-batch-row,
+  .vb-diag-row,
+  .sg-well[data-vb-list-row]
+):hover .anticon:not(.anticon-spin):not(.ant-spin-dot) {
+  transform: translateY(-1px) scale(1.07);
+}
+:is(button, a, [role='button'], .ant-btn, .sg-pill-btn, .sg-chip, .sg-task-act, .sg-split-main, .sg-split-arrow, .vb-prompt-row, .vb-diag-row, .sg-well[data-vb-list-row]):hover .anticon-download:not(.anticon-spin) { transform: translateY(1.8px) scale(1.05); }
+:is(button, a, [role='button'], .ant-btn, .sg-pill-btn, .sg-chip, .sg-task-act, .vb-prompt-row, .vb-diag-row):hover .anticon-setting:not(.anticon-spin) { transform: rotate(38deg) scale(1.05); }
+:is(button, a, [role='button'], .ant-btn, .sg-pill-btn, .sg-chip, .sg-task-act, .vb-prompt-row, .vb-diag-row):hover .anticon-reload:not(.anticon-spin) { transform: rotate(75deg) scale(1.05); }
+:is(button, a, [role='button'], .ant-btn, .sg-pill-btn, .sg-chip):hover .anticon-sync:not(.anticon-spin) { transform: rotate(75deg); }
+:is(button, a, [role='button'], .ant-btn, .sg-pill-btn, .sg-chip):hover .anticon-search:not(.anticon-spin) { transform: rotate(-9deg) scale(1.08); }
+:is(button, a, [role='button'], .ant-btn, .sg-task-act):hover .anticon-play-circle:not(.anticon-spin) { transform: translateX(1.2px) scale(1.08); }
+:is(button, a, [role='button'], .ant-btn, .sg-task-act):hover .anticon-pause-circle:not(.anticon-spin) { transform: scale(1.09); }
+:is(button, a, [role='button'], .ant-btn, .sg-task-act):hover .anticon-copy:not(.anticon-spin) { transform: translate(-1px, 1px) scale(1.05); }
+:is(button, a, [role='button'], .ant-btn, .sg-task-act):hover .anticon-delete:not(.anticon-spin) { transform: translateY(-1.2px) rotate(-8deg) scale(1.05); }
+:is(button, a, [role='button'], .ant-btn, .ant-modal-close):hover .anticon-close:not(.anticon-spin) { transform: rotate(90deg) scale(1.05); }
+:is(button, a, [role='button'], .ant-btn, .sg-chip):hover .anticon-down:not(.anticon-spin) { transform: translateY(1.5px); }
+:is(button, a, [role='button'], .ant-btn, .sg-chip):hover .anticon-right:not(.anticon-spin) { transform: translateX(1.5px); }
+:is(button, a, [role='button'], .ant-btn, .sg-chip):hover .anticon-left:not(.anticon-spin) { transform: translateX(-1.5px); }
+:is(button, a, [role='button'], .ant-btn):hover .anticon-robot:not(.anticon-spin) { transform: rotate(-8deg) scale(1.08); }
+:is(button, a, [role='button'], .ant-btn):hover .anticon-scissor:not(.anticon-spin) { transform: rotate(12deg) scale(1.07); }
+:is(button, a, [role='button'], .ant-btn):hover .anticon-picture:not(.anticon-spin),
+:is(button, a, [role='button'], .ant-btn):hover .anticon-file-image:not(.anticon-spin) { transform: rotate(-5deg) scale(1.08); }
+:is(button, a, [role='button'], .ant-btn, .sg-chip):hover .anticon-file-text:not(.anticon-spin) { transform: rotate(-4deg) translateX(1px) scale(1.05); }
+:is(button, a, [role='button'], .ant-btn, .sg-chip):hover .anticon-folder-open:not(.anticon-spin),
+:is(button, a, [role='button'], .ant-btn, .sg-chip):hover .anticon-folder:not(.anticon-spin) { transform: translateY(-1px) rotate(-4deg) scale(1.07); }
+:is(button, a, [role='button'], .ant-btn):hover .anticon-cloud-download:not(.anticon-spin) { transform: translateY(1.6px) scale(1.06); }
+:is(button, a, [role='button'], .ant-btn):hover .anticon-check-circle:not(.anticon-spin),
+:is(button, a, [role='button'], .ant-btn):hover .anticon-check:not(.anticon-spin) { transform: scale(1.14); }
+:is(button, a, [role='button'], .ant-btn):hover .anticon-bug:not(.anticon-spin) { transform: rotate(9deg) translateY(-1px) scale(1.06); }
+:is(button, a, [role='button'], .ant-btn):hover .anticon-eye:not(.anticon-spin),
+:is(button, a, [role='button'], .ant-btn):hover .anticon-eye-invisible:not(.anticon-spin) { transform: scale(1.1); }
+:is(button, a, [role='button'], .ant-btn):hover .anticon-plus:not(.anticon-spin) { transform: rotate(90deg) scale(1.06); }

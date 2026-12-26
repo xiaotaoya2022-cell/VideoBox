@@ -71,6 +71,7 @@ import { SPACE_META } from '../components/SpatialChrome';
 import ShortcutRecorder from '../components/ShortcutRecorder';
 import logoUrl from '../assets/logo.png';
 import { copyText } from '../utils/clipboard';
+import { VbIcon } from '../components/VbIcons';
 
 type SetTab = 'download' | 'network' | 'providers' | 'prompts' | 'cookies' | 'shortcuts' | 'menu' | 'privacy' | 'about';
 
@@ -1681,7 +1682,7 @@ export default function SettingsSpace() {
               />
               <div>
                 <div style={{ fontSize: 12, color: 'var(--sg-text-3)' }}>当前版本</div>
-                <div className="vb-mono" style={{ fontSize: 24, fontWeight: 700, marginTop: 2 }}>VideoBox V2.2.0</div>
+                <div className="vb-mono" style={{ fontSize: 24, fontWeight: 700, marginTop: 2 }}>VideoBox V2.2.1</div>
                 <div style={{ fontSize: 12.5, color: 'var(--sg-text-2)', marginTop: 4 }}>
                   开源无广告 · 本地优先 · 桌面多媒体与 AI 创作空间
                 </div>
@@ -1821,7 +1822,7 @@ export default function SettingsSpace() {
                 {(updateResult.assets ?? []).map((a) => (
                   <div key={a.name} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                     <span className="vb-mono" style={{ fontSize: 11.5 }}>{a.name} <span style={{ color: 'var(--sg-text-3)' }}>· {a.kind} · {(a.size / 1024 / 1024).toFixed(1)} MB</span></span>
-                    <Button size="small" icon={<CloudDownloadOutlined />} onClick={() => void window.videobox.openReleaseAsset(a.url)}>下载资产</Button>
+                    <Button size="small" icon={<VbIcon name="cloudDownload" size={14} />} onClick={() => void window.videobox.openReleaseAsset(a.url)}>下载资产</Button>
                   </div>
                 ))}
               </div>
@@ -1943,11 +1944,11 @@ export default function SettingsSpace() {
                       <div className="vb-diag-main">
                         <div className="vb-diag-title">
                           {it.ok ? (
-                            <CheckCircleOutlined style={{ color: 'var(--sg-ok)' }} />
+                            <VbIcon name="check" size={16} style={{ color: 'var(--sg-ok)' }} />
                           ) : optionalMissing ? (
-                            <InfoCircleOutlined style={{ color: 'var(--sg-text-3)' }} />
+                            <VbIcon name="info" size={16} style={{ color: 'var(--sg-text-3)' }} />
                           ) : (
-                            <CloseCircleOutlined style={{ color: 'var(--sg-warn)' }} />
+                            <VbIcon name="close" size={15} style={{ color: 'var(--sg-warn)' }} />
                           )}
                           <span>{it.label}</span>
                           {optionalMissing && <span className="sg-chip" style={{ padding: '1px 7px', fontSize: 10.5 }}>可选</span>}
@@ -1967,7 +1968,7 @@ export default function SettingsSpace() {
                           <Button
                             size="small"
                             type="primary"
-                            icon={<CloudDownloadOutlined />}
+                            icon={<VbIcon name="cloudDownload" size={14} />}
                             loading={repairingThis || diagBusy}
                             disabled={!!repairingKey || diagBusy}
                             data-testid="diag-repair-venv"
@@ -2126,7 +2127,7 @@ export default function SettingsSpace() {
         {feedbackResult?.url ? (
           <div className="vb-feedback-form">
             <div className="sg-well" style={{ padding: 16, display: 'flex', alignItems: 'center', gap: 10 }}>
-              <CheckCircleOutlined style={{ color: 'var(--sg-ok)', fontSize: 20 }} />
+              <VbIcon name="check" size={20} style={{ color: 'var(--sg-ok)' }} />
               <div>
                 <div style={{ fontWeight: 650, fontSize: 13.5 }}>
                   已成功提交到 GitHub{feedbackResult.number ? ` · #${feedbackResult.number}` : ''}
@@ -2203,7 +2204,7 @@ export default function SettingsSpace() {
             </div>
             <div className="vb-feedback-token-row">
               <span style={{ fontSize: 12, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                <ToolOutlined /> GitHub Token
+                <VbIcon name="wrench" size={14} /> GitHub Token
                 <span style={{ fontWeight: 400, color: settings?.githubFeedbackToken ? 'var(--sg-ok)' : 'var(--sg-text-3)' }}>
                   {settings?.githubFeedbackToken ? '已保存' : '未配置（可选）'}
                 </span>

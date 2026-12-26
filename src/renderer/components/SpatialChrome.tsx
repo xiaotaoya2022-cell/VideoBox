@@ -6,47 +6,27 @@
  */
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { App as AntApp, Input, Modal, Tooltip, type InputRef } from 'antd';
-import {
-  BgColorsOutlined,
-  CheckCircleOutlined,
-  CloseOutlined,
-  CompassOutlined,
-  DeleteOutlined,
-  DownloadOutlined,
-  DownOutlined,
-  FileImageOutlined,
-  FileTextOutlined,
-  FolderOpenOutlined,
-  GlobalOutlined,
-  HomeOutlined,
-  PauseCircleOutlined,
-  PlayCircleOutlined,
-  RobotOutlined,
-  ScissorOutlined,
-  SearchOutlined,
-  SettingOutlined,
-  SubnodeOutlined,
-  ThunderboltOutlined
-} from '@ant-design/icons';
+
 import { useAppStore, type SpaceId } from '../theme';
 import { phaseOfSpace, WORKFLOW_PHASES } from '../workflow';
 import logoUrl from '../assets/logo.png';
 import { fmtBytes, fmtSpeed } from './format';
 import { firstUrl } from '../utils/extract';
+import { VbIcon } from './VbIcons';
 
 export const SPACE_META: Record<
   SpaceId,
   { zh: string; en: string; dot: string; icon: JSX.Element }
 > = {
-  home: { zh: '首页', en: 'Home', dot: 'var(--sg-text-3)', icon: <HomeOutlined /> },
-  downloader: { zh: '下载', en: 'Downloader', dot: 'var(--sg-text-3)', icon: <DownloadOutlined /> },
-  copywriting: { zh: '文案', en: 'Copywriting', dot: 'var(--sg-text-3)', icon: <FileTextOutlined /> },
-  summary: { zh: 'AI 总结', en: 'AI Summary', dot: 'var(--sg-text-3)', icon: <RobotOutlined /> },
-  subtitle: { zh: '字幕', en: 'Subtitles', dot: 'var(--sg-text-3)', icon: <SubnodeOutlined /> },
-  avtools: { zh: '音视频', en: 'AV Tools', dot: 'var(--sg-text-3)', icon: <ScissorOutlined /> },
-  imagetools: { zh: '图片', en: 'Images', dot: 'var(--sg-text-3)', icon: <FileImageOutlined /> },
-  assets: { zh: '素材', en: 'Assets', dot: 'var(--sg-text-3)', icon: <FolderOpenOutlined /> },
-  settings: { zh: '设置', en: 'Settings', dot: 'var(--sg-text-3)', icon: <SettingOutlined /> }
+  home: { zh: '首页', en: 'Home', dot: 'var(--sg-text-3)', icon: <VbIcon name="home" /> },
+  downloader: { zh: '下载', en: 'Downloader', dot: 'var(--sg-text-3)', icon: <VbIcon name="download" /> },
+  copywriting: { zh: '文案', en: 'Copywriting', dot: 'var(--sg-text-3)', icon: <VbIcon name="document" /> },
+  summary: { zh: 'AI 总结', en: 'AI Summary', dot: 'var(--sg-text-3)', icon: <VbIcon name="sparkle" /> },
+  subtitle: { zh: '字幕', en: 'Subtitles', dot: 'var(--sg-text-3)', icon: <VbIcon name="captions" /> },
+  avtools: { zh: '音视频', en: 'AV Tools', dot: 'var(--sg-text-3)', icon: <VbIcon name="scissors" /> },
+  imagetools: { zh: '图片', en: 'Images', dot: 'var(--sg-text-3)', icon: <VbIcon name="image" /> },
+  assets: { zh: '素材', en: 'Assets', dot: 'var(--sg-text-3)', icon: <VbIcon name="folder" /> },
+  settings: { zh: '设置', en: 'Settings', dot: 'var(--sg-text-3)', icon: <VbIcon name="settings" /> }
 };
 
 export function SpatialTopBar({ onOpenCmd }: { onOpenCmd: () => void }) {
@@ -161,7 +141,7 @@ export function SpatialTopBar({ onOpenCmd }: { onOpenCmd: () => void }) {
       <div className="sg-brand" onClick={() => navigate('home')}>
         <img src={logoUrl} alt="VideoBox" className="sg-brand-logo" />
         <span className="sg-brand-name">VideoBox</span>
-        <span className="sg-version-pill vb-num">v2.2.0</span>
+        <span className="sg-version-pill vb-num">v2.2.1</span>
         <span className="sg-account-badge">
           <span className="sg-account-dot" />
           {t('本地 · 无账户', 'Local · No account')}
@@ -237,7 +217,7 @@ export function SpatialTopBar({ onOpenCmd }: { onOpenCmd: () => void }) {
                   </span>
                 )}
                 <span className="sg-island-chevron-wrap" aria-hidden="true">
-                  <DownOutlined className={`sg-island-chevron ${expanded ? 'open' : ''}`} />
+                  <VbIcon name="chevronDown" size={14} className={`sg-island-chevron ${expanded ? 'open' : ''}`} />
                 </span>
               </span>
             </span>
@@ -254,7 +234,7 @@ export function SpatialTopBar({ onOpenCmd }: { onOpenCmd: () => void }) {
                 {activeDownloads.length === 0 && activeMedia.length === 0 ? (
                   <div className="sg-island-empty">
                     <span className="sg-island-empty-ico" aria-hidden="true">
-                      <CheckCircleOutlined />
+                      <VbIcon name="check" size={15} />
                     </span>
                     <div>
                       <div className="sg-island-empty-title">{t('后台很安静', 'All caught up')}</div>
@@ -287,7 +267,7 @@ export function SpatialTopBar({ onOpenCmd }: { onOpenCmd: () => void }) {
                                   void window.videobox.pause(d.id).then(() => refreshDownloads());
                                 }}
                               >
-                                <PauseCircleOutlined />
+                                <VbIcon name="pause" />
                               </button>
                             </Tooltip>
                             <Tooltip title={t('取消并移除任务', 'Cancel & remove')}>
@@ -299,7 +279,7 @@ export function SpatialTopBar({ onOpenCmd }: { onOpenCmd: () => void }) {
                                   void window.videobox.removeTask(d.id).then(() => refreshDownloads());
                                 }}
                               >
-                                <CloseOutlined />
+                                <VbIcon name="close" size={14} />
                               </button>
                             </Tooltip>
                           </span>
@@ -393,19 +373,19 @@ export function SpatialTopBar({ onOpenCmd }: { onOpenCmd: () => void }) {
       <div className="sg-topbar-actions">
         <Tooltip title={t('打开内置嗅探与采集浏览器', 'Built-in Capture Browser')}>
           <button className="sg-pill-btn" onClick={() => void launchBrowser()} data-testid="btn-capture-browser">
-            <CompassOutlined />
+            <VbIcon name="compass" />
             <span>{t('浏览器', 'Browser')}</span>
           </button>
         </Tooltip>
 
         <button className="sg-pill-btn" onClick={onOpenCmd} data-testid="btn-cmd-palette">
-          <SearchOutlined />
+          <VbIcon name="search" />
           <span className="vb-mono">⌘K</span>
         </button>
 
         <Tooltip title={t('打开输出目录', 'Open Output Folder')}>
           <button className="sg-pill-btn" onClick={openDir} style={{ padding: '5px 9px' }}>
-            <FolderOpenOutlined />
+            <VbIcon name="folderOpen" />
           </button>
         </Tooltip>
 
@@ -415,7 +395,7 @@ export function SpatialTopBar({ onOpenCmd }: { onOpenCmd: () => void }) {
             onClick={() => setLang(lang === 'zh-CN' ? 'en-US' : 'zh-CN')}
             style={{ padding: '5px 9px' }}
           >
-            <GlobalOutlined />
+            <VbIcon name="globe" />
             <span>{lang === 'zh-CN' ? '中' : 'EN'}</span>
           </button>
         </Tooltip>
@@ -427,7 +407,7 @@ export function SpatialTopBar({ onOpenCmd }: { onOpenCmd: () => void }) {
             onClick={() => setMode(mode === 'dark' ? 'light' : 'dark')}
             style={{ padding: '5px 9px' }}
           >
-            <BgColorsOutlined />
+            <VbIcon name="sunmoon" />
           </button>
         </Tooltip>
 
@@ -448,9 +428,7 @@ export function SpatialTopBar({ onOpenCmd }: { onOpenCmd: () => void }) {
                 window.videobox.windowMinimize();
               }}
             >
-              <svg viewBox="0 0 14 14" aria-hidden="true">
-                <line x1="2.8" y1="7" x2="11.2" y2="7" strokeWidth="1.65" />
-              </svg>
+              <VbIcon name="minimize" size={14} />
             </button>
             <div className="sg-win-tip" role="tooltip">
               <div className="sg-win-tip-title">
@@ -479,14 +457,9 @@ export function SpatialTopBar({ onOpenCmd }: { onOpenCmd: () => void }) {
               }}
             >
               {windowMaximized ? (
-                <svg viewBox="0 0 14 14" aria-hidden="true">
-                  <rect x="4.4" y="1.6" width="8" height="8" rx="1.6" strokeWidth="1.5" />
-                  <rect x="1.6" y="4.4" width="8" height="8" rx="1.6" strokeWidth="1.5" fill="var(--sg-topbar-bg)" />
-                </svg>
+                <VbIcon name="restore" size={14} />
               ) : (
-                <svg viewBox="0 0 14 14" aria-hidden="true">
-                  <rect x="2.7" y="2.7" width="8.6" height="8.6" rx="1.6" strokeWidth="1.55" />
-                </svg>
+                <VbIcon name="maximize" size={14} />
               )}
             </button>
             <div className="sg-win-tip" role="tooltip">
@@ -517,11 +490,7 @@ export function SpatialTopBar({ onOpenCmd }: { onOpenCmd: () => void }) {
                 void window.videobox.enterLiteMode();
               }}
             >
-              <svg viewBox="0 0 14 14" aria-hidden="true">
-                <path d="M8.8 2.2H4.2a2 2 0 0 0-2 2v5.6a2 2 0 0 0 2 2h4.6" strokeOpacity="0.48" />
-                <line x1="11.8" y1="2.2" x2="11.8" y2="11.8" strokeWidth="2.1" />
-                <path d="M4.8 7h4.3M7.2 4.9L9.4 7 7.2 9.1" />
-              </svg>
+              <VbIcon name="lite" size={14} />
             </button>
             <div className="sg-win-tip" role="tooltip">
               <div className="sg-win-tip-title">
@@ -1056,7 +1025,7 @@ export function SpatialCommandPalette({ open, onClose }: { open: boolean; onClos
     >
       <div className="sg-cmd">
         <div className="sg-cmd-input-row">
-          <SearchOutlined className="sg-cmd-search-icon" />
+          <VbIcon name="search" size={18} className="sg-cmd-search-icon" />
           <Input
             ref={inputRef}
             variant="borderless"
@@ -1098,7 +1067,7 @@ export function SpatialCommandPalette({ open, onClose }: { open: boolean; onClos
                   onClick={runDirectUrl}
                 >
                   <span className="sg-cmd-icon" style={{ color: 'var(--vb-brand-primary, #2563EB)' }}>
-                    <ThunderboltOutlined />
+                    <VbIcon name="sparkle" />
                   </span>
                   <span className="sg-cmd-text">
                     <strong>{t('立即解析链接', 'Parse URL now')}</strong>
@@ -1131,7 +1100,7 @@ export function SpatialCommandPalette({ open, onClose }: { open: boolean; onClos
                   onClick={() => runCmd(cmd)}
                 >
                   <span className="sg-cmd-icon" style={{ color: g.accent }}>
-                    {idx - urlOffset < recentIds.length && !trimmed ? <CheckCircleOutlined /> : cmd.space ? SPACE_META[cmd.space].icon : <ThunderboltOutlined />}
+                    {idx - urlOffset < recentIds.length && !trimmed ? <VbIcon name="check" size={15} /> : cmd.space ? SPACE_META[cmd.space].icon : <VbIcon name="sparkle" />}
                   </span>
                   <span className="sg-cmd-text">
                     <span>{cmd.label}</span>

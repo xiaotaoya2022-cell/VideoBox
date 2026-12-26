@@ -4,18 +4,10 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { App as AntApp, Tooltip } from 'antd';
-import {
-  CheckCircleOutlined,
-  ClockCircleOutlined,
-  DownOutlined,
-  FileImageOutlined,
-  FileTextOutlined,
-  PlayCircleOutlined,
-  RightOutlined,
-  SettingOutlined
-} from '@ant-design/icons';
+
 import { useAppStore, type SpaceId } from '../theme';
 import { SPACE_META } from './SpatialChrome';
+import { VbIcon } from './VbIcons';
 import { WORKFLOW_PHASES, phaseOfSpace, type WorkflowPhaseId } from '../workflow';
 import type { AssetRow } from '../../shared/types';
 
@@ -77,7 +69,7 @@ export default function WorkflowRail() {
           title={t('展开工作流侧栏', 'Expand workflow rail')}
           onClick={() => setCollapsed(false)}
         >
-          <RightOutlined />
+          <VbIcon name="chevronRight" size={13} />
         </button>
         <div className="sg-rail-phases mini">
           {WORKFLOW_PHASES.map((p) => (
@@ -95,7 +87,7 @@ export default function WorkflowRail() {
           ))}
         </div>
         <button type="button" className="sg-rail-collapse" title={t('设置', 'Settings')} onClick={() => navigate('settings')}>
-          <SettingOutlined />
+          <VbIcon name="settings" size={15} />
         </button>
       </aside>
     );
@@ -111,7 +103,7 @@ export default function WorkflowRail() {
           title={t('收起工作流侧栏', 'Collapse workflow rail')}
           onClick={() => setCollapsed(true)}
         >
-          <DownOutlined style={{ transform: 'rotate(90deg)' }} />
+          <VbIcon name="chevronLeft" size={13} />
         </button>
       </div>
 
@@ -163,7 +155,7 @@ export default function WorkflowRail() {
 
       <div className="sg-rail-section">
         <div className="sg-rail-section-title">
-          <PlayCircleOutlined /> {t('最近进行', 'Active')}
+          <VbIcon name="play" size={13} /> {t('最近进行', 'Active')}
         </div>
         {runningJobs.length === 0 && runningMedia.length === 0 ? (
           <div className="sg-rail-empty">{t('暂无进行中的任务', 'Nothing running')}</div>
@@ -178,7 +170,7 @@ export default function WorkflowRail() {
                 title={d.title || d.sourceUrl || ''}
               >
                 <span className="sg-rail-item-icon">
-                  <ClockCircleOutlined />
+                  <VbIcon name="clock" size={12} />
                 </span>
                 <span className="sg-rail-item-text">
                   <span className="sg-rail-item-title">{d.title || t('下载任务', 'Download')}</span>
@@ -192,7 +184,7 @@ export default function WorkflowRail() {
             {runningMedia.map((j) => (
               <button key={j.id} type="button" className="sg-rail-item" onClick={() => navigate('avtools', 'workbench')}>
                 <span className="sg-rail-item-icon">
-                  <PlayCircleOutlined />
+                  <VbIcon name="play" size={13} />
                 </span>
                 <span className="sg-rail-item-text">
                   <span className="sg-rail-item-title">{j.op}</span>
@@ -208,7 +200,7 @@ export default function WorkflowRail() {
 
       <div className="sg-rail-section grow">
         <div className="sg-rail-section-title">
-          <CheckCircleOutlined /> {t('最近素材', 'Recent assets')}
+          <VbIcon name="check" size={12} /> {t('最近素材', 'Recent assets')}
           <button type="button" className="sg-rail-more" onClick={() => navigate('assets')}>
             {t('全部', 'All')}
           </button>
@@ -222,9 +214,9 @@ export default function WorkflowRail() {
                 {a.coverUrl && (a.mediaKind === 'video' || a.mediaKind === 'image') ? (
                   <img src={a.coverUrl} alt="" loading="lazy" />
                 ) : a.mediaKind === 'text' ? (
-                  <FileTextOutlined />
+                  <VbIcon name="document" size={15} />
                 ) : (
-                  <FileImageOutlined />
+                  <VbIcon name="image" size={15} />
                 )}
               </span>
               <span className="sg-rail-asset-title">{a.title || t('未命名素材', 'Untitled')}</span>
@@ -238,7 +230,7 @@ export default function WorkflowRail() {
         className={`sg-rail-settings ${space === 'settings' ? 'active' : ''}`}
         onClick={() => navigate('settings')}
       >
-        <SettingOutlined />
+        <VbIcon name="settings" size={15} />
         <span>{t('设置', 'Settings')}</span>
         <span className="sg-rail-lang">{lang === 'zh-CN' ? '中' : 'EN'}</span>
       </button>
