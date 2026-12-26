@@ -8,6 +8,7 @@
  * 6. 边线反光：波前经过时分割线与描边短暂提亮（快照梯度近似）
  */
 import { isReduceMotionActive } from '../hooks/useReduceMotion';
+import { SHOCKWAVE_DURATION_MS, shockwaveEase } from './shockwaveCurve';
 
 type SnapshotPayload = { dataUrl: string; width: number; height: number };
 
@@ -43,6 +44,7 @@ const FRAG = [
   'uniform vec2 uRes;',
   'uniform vec2 uOrigin;',
   'uniform float uT;',
+  'uniform float uClock;',
   'uniform float uDark;',
   'uniform vec3 uC0;',
   'uniform vec3 uC1;',
@@ -80,11 +82,12 @@ const FRAG = [
   '  float d = length(rel);',
   '  vec2 dir = d > 0.0001 ? rel / d : vec2(0.0);',
   '  float maxR = max(max(length(uOrigin), length(uOrigin - vec2(res.x, 0.0))), max(length(uOrigin - vec2(0.0, res.y)), length(uOrigin - res)));',
-  '  float t = clamp(uT, 0.0, 1.0);',
-  '  float ease = 1.0 - pow(1.0 - t, 2.3);',
+  '  float t = clamp(uT, 0.0, 1.0);', // 曲线缓出后的状态机进度（由 JS 侧 shockwaveEase 驱动）
+  '  float clock = clamp(uClock, 0.0, 1.0);', // 线性时钟：只用于首尾包络，避免缓出曲线让渐隐提前结束
+  '  float ease = t;',
   '  float R = maxR * 1.06 * ease;',
   '  float sd = d - R;',
-  '  float fade = smoothstep(0.0, 0.05, t) * (1.0 - smoothstep(0.80, 1.0, t));',
+  '  float fade = smoothstep(0.0, 0.04, clock) * (1.0 - smoothstep(0.64, 1.0, clock));',
   // 透镜带：sd>0 外侧拉伸、sd<0 内侧压缩
   '  float waveBand = exp(-pow(sd / 145.0, 2.0));',
   '  float prof = clamp(sd / 135.0, -1.0, 1.0) * exp(-pow(sd / 150.0, 2.0));',
@@ -141,7 +144,6 @@ const FRAG = [
   '}'
 ].join('\n');
 
-const DURATION_MS = 1200;
 const PALETTE_ORDER = ['Aurora', 'Halo', 'Frost', 'Spark'] as const;
 let paletteCursor = 0;
 
@@ -312,6 +314,7 @@ function play(img: HTMLImageElement, originX: number, originY: number): { stop: 
   const uRes = g.getUniformLocation(program, 'uRes');
   const uOrigin = g.getUniformLocation(program, 'uOrigin');
   const uT = g.getUniformLocation(program, 'uT');
+  const uClock = g.getUniformLocation(program, 'uClock');
   const uDark = g.getUniformLocation(program, 'uDark');
   const uCs = [
     g.getUniformLocation(program, 'uC0'),
@@ -348,13 +351,16 @@ function play(img: HTMLImageElement, originX: number, originY: number): { stop: 
   const startedAt = performance.now();
   const frame = (now: number): void => {
     const elapsed = now - startedAt;
-    const t = Math.min(1, elapsed / DURATION_MS);
+    const raw = Math.min(1, Math.max(0, elapsed / SHOCKWAVE_DURATION_MS));
+    // 状态机速度统一走参考图的指数缓出曲线：起手迅猛、随后渐近贴近终点
+    const progress = shockwaveEase(raw);
     if (canvas.width !== Math.round(cssW * Math.min(2, window.devicePixelRatio || 1))) resize();
     g.clearColor(0, 0, 0, 0);
     g.clear(g.COLOR_BUFFER_BIT);
-    g.uniform1f(uT, t);
+    g.uniform1f(uT, progress);
+    g.uniform1f(uClock, raw);
     g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
-    if (t >= 1) {
+    if (raw >= 1) {
       finish();
       return;
     }
