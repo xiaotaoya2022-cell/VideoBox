@@ -1457,6 +1457,16 @@ function createWindow(opts: { deferShow?: boolean } = {}): void {
     scheduleSaveMainWindowState();
   };
   win.on('resize', rememberWindowGeometry);
+  // Windows 无边框窗口连续缩放时强制整窗失效重绘，避免 DWM 残留旧帧/条带
+  win.on('resize', () => {
+    if (!win.isDestroyed()) {
+      try {
+        win.webContents.invalidate();
+      } catch {
+        /* ignore */
+      }
+    }
+  });
   win.on('move', rememberWindowGeometry);
   win.on('maximize', () => scheduleSaveMainWindowState());
   win.on('unmaximize', () => {

@@ -4777,3 +4777,35 @@ html.vb-resizing *::after {
     width: 100%;
   }
 }
+
+/* 空态撑满父列表容器并居中：列表为空时，空态回执应占据整个滚动区（保留卡片内边距），
+   不再出现顶部一条浅盒子 + 下方大片空白的割裂感。 */
+.sg-list-scroll {
+  display: flex;
+  flex-direction: column;
+}
+.sg-list-scroll > .ant-empty,
+.sg-list-scroll > .sg-well:only-child,
+.sg-list-scroll > .vb-state:only-child,
+.sg-results-scroll > .ant-empty,
+.sg-results-scroll > .vb-state:only-child,
+.sg-panel > .ant-empty,
+.sg-panel > .vb-state:only-child {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 24px 16px;
+  overflow: auto;
+}
+.sg-list-scroll > .sg-well:only-child {
+  padding: 20px 16px !important;
+}
+.sg-list-scroll > .ant-empty .ant-empty-description,
+.sg-list-scroll > .vb-state .vb-state-desc {
+  max-width: 520px;
+  text-align: center;
+}
