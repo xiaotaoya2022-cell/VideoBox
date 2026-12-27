@@ -277,7 +277,7 @@ export default function HomeSpace() {
   };
 
   return (
-    <div className="sg-container" style={{ maxWidth: 'clamp(1160px, 86vw, 1800px)', paddingTop: 20 }}>
+    <div className="sg-container">
       {/* Page intro */}
       <div
         style={{

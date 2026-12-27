@@ -10,6 +10,7 @@ import * as path from 'path';
 import type {
   ChangelogEntry,
   DiagnosticBundleResult,
+  GithubAuthStatus,
   IssueSubmitResult,
   IssueTemplateResult
 } from '../../shared/types';
@@ -301,65 +302,208 @@ export async function openIssuePageOnGithub(payload?: {
   }
 }
 
+type GithubTokenSource = 'settings' | 'env' | 'gh-cli' | 'none';
+
+interface ResolvedGithubToken {
+  token: string;
+  source: Exclude<GithubTokenSource, 'none'>;
+}
+
+/** 优先读取设置中显式保存的 Token；其次环境变量；最后自动复用本机 GitHub CLI 登录态（零配置） */
+function readGhCliToken(): string {
+  const local = process.env.LOCALAPPDATA || '';
+  const candidates = [
+    'gh',
+    'C:\\Program Files\\GitHub CLI\\gh.exe',
+    local ? path.join(local, 'GitHub CLI', 'gh.exe') : '',
+    '/usr/local/bin/gh',
+    '/opt/homebrew/bin/gh',
+    '/usr/bin/gh'
+  ].filter(Boolean);
+  for (const cmd of candidates) {
+    try {
+      const r = spawnSync(cmd, ['auth', 'token'], {
+        encoding: 'utf8',
+        timeout: 2600,
+        windowsHide: true
+      });
+      const token = (r.stdout || '').trim();
+      if (r.status === 0 && /^(gh[pousr]_|github_pat_)/.test(token)) return token;
+    } catch {
+      // 尝试下一个路径
+    }
+  }
+  return '';
+}
+
+export function resolveGithubToken(): ResolvedGithubToken | null {
+  const fromSettings = (getSettings().githubFeedbackToken || '').trim();
+  if (fromSettings) return { token: fromSettings, source: 'settings' };
+  const envToken = (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '').trim();
+  if (envToken) return { token: envToken, source: 'env' };
+  const ghToken = readGhCliToken();
+  if (ghToken) return { token: ghToken, source: 'gh-cli' };
+  return null;
+}
+
+let authStatusCache: { key: string; at: number; status: GithubAuthStatus } | null = null;
+
+/** 检查当前可用的 GitHub 提交身份（不落盘 gh 凭据，只用于状态提示） */
+export async function getGithubAuthStatus(force = false): Promise<GithubAuthStatus> {
+  const resolved = resolveGithubToken();
+  if (!resolved) {
+    return {
+      authenticated: false,
+      source: 'none',
+      detail: '未检测到 GitHub 身份（已检查：设置中的 Token、GITHUB_TOKEN / GH_TOKEN 环境变量、本机 gh CLI 登录）'
+    };
+  }
+  const cacheKey = `${resolved.source}:${resolved.token.slice(-10)}`;
+  if (!force && authStatusCache && authStatusCache.key === cacheKey && Date.now() - authStatusCache.at < 45000) {
+    return authStatusCache.status;
+  }
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    let res: Response;
+    try {
+      res = await fetch('https://api.github.com/user', {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Bearer ${resolved.token}`,
+          'X-GitHub-Api-Version': '2022-11-28',
+          'User-Agent': 'VideoBox-Feedback'
+        },
+        signal: ctrl.signal
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+    if (res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { login?: string };
+      const status: GithubAuthStatus = {
+        authenticated: true,
+        source: resolved.source,
+        login: data.login || '',
+        detail:
+          resolved.source === 'gh-cli'
+            ? '已自动复用本机 GitHub CLI 登录态，点击「直接提交」即可创建 Issue，无需填写 Token'
+            : resolved.source === 'env'
+              ? '已通过环境变量 GITHUB_TOKEN / GH_TOKEN 识别身份，无需填写 Token'
+              : '已保存 GitHub Token，可直接提交'
+      };
+      authStatusCache = { key: cacheKey, at: Date.now(), status };
+      return status;
+    }
+    const msg =
+      res.status === 401
+        ? '检测到的 GitHub 凭据无效或已过期（401）'
+        : `GitHub 身份校验失败（HTTP ${res.status}）`;
+    return { authenticated: false, source: resolved.source, error: msg, detail: msg };
+  } catch (e) {
+    const aborted = e instanceof Error && e.name === 'AbortError';
+    const msg = aborted ? '校验 GitHub 身份超时，请检查网络/代理' : e instanceof Error ? e.message : String(e);
+    return { authenticated: false, source: resolved.source, error: msg, detail: msg };
+  }
+}
+
+async function postIssueWithToken(token: string, title: string, body: string): Promise<IssueSubmitResult> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+  let res: Response;
+  try {
+    res = await fetch(`https://api.github.com/repos/${REPO}/issues`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: `Bearer ${token}`,
+        'X-GitHub-Api-Version': '2022-11-28',
+        'Content-Type': 'application/json',
+        'User-Agent': 'VideoBox-Feedback'
+      },
+      body: JSON.stringify({ title, body, labels: ['bug'] }),
+      signal: ctrl.signal
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+  const data = (await res.json().catch(() => ({}))) as {
+    html_url?: string;
+    number?: number;
+    message?: string;
+    errors?: Array<{ message?: string; code?: string }>;
+  };
+  if (res.ok && data.html_url) {
+    return { ok: true, url: data.html_url, number: data.number };
+  }
+  const detail =
+    data.message +
+    (Array.isArray(data.errors) && data.errors.length ? `：${data.errors.map((e) => e.message || e.code || '').join('; ')}` : '');
+  if (res.status === 401) return { ok: false, error: 'GitHub 凭据无效或已过期（401），请重新登录或更换 Token。' };
+  if (res.status === 403) {
+    return { ok: false, error: `GitHub 凭据权限不足（403）：${detail || '需要 public_repo 或 Issues: Read and write 权限'}` };
+  }
+  if (res.status === 422) return { ok: false, error: `GitHub 拒绝了该 Issue（422）：${detail || '请检查标题与正文'}` };
+  return { ok: false, error: `提交失败（HTTP ${res.status}）：${detail || '请稍后重试'}` };
+}
+
 /**
- * 直接通过 GitHub REST API 创建 Issue：
- * POST /repos/{owner}/{repo}/issues，Authorization: Bearer <Token>。
- * Token 由用户在设置中自愿提供（fine-grained PAT 需 Issues: Read and write，或 classic PAT 的 public_repo），本机加密保存。
+ * 提交反馈 Issue。身份解析顺序：
+ * 1) 可选反馈代理 VIDEOBOX_FEEDBACK_ENDPOINT（服务端持有 GitHub App/PAT，终端用户零登录零配置）；
+ * 2) 本机身份：设置 Token → GITHUB_TOKEN/GH_TOKEN → 自动复用 `gh auth token`。
+ * 全程不把任何 GitHub 凭据写入反馈正文或磁盘（gh 凭据仍由 gh CLI 自己管理）。
  */
 export async function submitIssueToGithub(payload: {
   title?: string;
   body?: string;
   description?: string;
 }): Promise<IssueSubmitResult> {
-  const token = (getSettings().githubFeedbackToken || '').trim();
-  if (!token) {
-    return { ok: false, error: '未配置 GitHub Feedback Token。可打开 GitHub 预填页提交，或在下方填写 Token 后直接提交。' };
-  }
   const title = redactSecrets(payload.title?.trim() || `[Bug] 问题反馈 · ${app.getVersion()}`).slice(0, 200);
   const body = redactSecrets(payload.body?.trim() || payload.description?.trim() || '').slice(0, 60000);
   if (!title.trim()) return { ok: false, error: 'Issue 标题不能为空' };
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 15000);
-    let res: Response;
+
+  // 服务端反馈代理（推荐用于正式发行：用户点击即提交，无需任何 GitHub 登录/Token）
+  const relayUrl = (process.env.VIDEOBOX_FEEDBACK_ENDPOINT || '').trim();
+  if (relayUrl) {
     try {
-      res = await fetch(`https://api.github.com/repos/${REPO}/issues`, {
-        method: 'POST',
-        headers: {
-          Accept: 'application/vnd.github+json',
-          Authorization: `Bearer ${token}`,
-          'X-GitHub-Api-Version': '2022-11-28',
-          'Content-Type': 'application/json',
-          'User-Agent': 'VideoBox-Feedback'
-        },
-        body: JSON.stringify({ title, body, labels: ['bug'] }),
-        signal: ctrl.signal
-      });
-    } finally {
-      clearTimeout(timer);
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 15000);
+      let res: Response;
+      try {
+        res = await fetch(relayUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'User-Agent': 'VideoBox-Feedback' },
+          body: JSON.stringify({ title, body, appVersion: app.getVersion(), platform: process.platform }),
+          signal: ctrl.signal
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        url?: string;
+        number?: number;
+        error?: string;
+      };
+      if (res.ok && data.ok && data.url) return { ok: true, url: data.url, number: data.number };
+      if (res.status >= 400 && res.status < 500) {
+        return { ok: false, error: `反馈代理拒绝了请求（HTTP ${res.status}）：${data.error || '配置有误'}` };
+      }
+    } catch {
+      // 代理不可达时继续尝试本机身份
     }
-    const data = (await res.json().catch(() => ({}))) as {
-      html_url?: string;
-      number?: number;
-      message?: string;
-      errors?: Array<{ message?: string; code?: string }>;
+  }
+
+  const resolved = resolveGithubToken();
+  if (!resolved) {
+    return {
+      ok: false,
+      error:
+        '未检测到可用的 GitHub 身份：已检查设置 Token、GITHUB_TOKEN/GH_TOKEN 环境变量与本机 GitHub CLI (gh) 登录。可先「打开 GitHub 预填页」，或在手动设置中填写 Token。'
     };
-    if (res.ok && data.html_url) {
-      return { ok: true, url: data.html_url, number: data.number };
-    }
-    const detail =
-      data.message +
-      (Array.isArray(data.errors) && data.errors.length ? `：${data.errors.map((e) => e.message || e.code || '').join('; ')}` : '');
-    if (res.status === 401) {
-      return { ok: false, error: 'GitHub Token 无效或已过期（401），请重新生成并保存。' };
-    }
-    if (res.status === 403) {
-      return { ok: false, error: `GitHub Token 权限不足（403）：${detail || '需要 public_repo 或 Issues: Read and write 权限'}` };
-    }
-    if (res.status === 422) {
-      return { ok: false, error: `GitHub 拒绝了该 Issue（422）：${detail || '请检查标题与正文'}` };
-    }
-    return { ok: false, error: `提交失败（HTTP ${res.status}）：${detail || '请稍后重试'}` };
+  }
+  try {
+    return await postIssueWithToken(resolved.token, title, body);
   } catch (e) {
     const aborted = e instanceof Error && e.name === 'AbortError';
     return { ok: false, error: aborted ? '提交超时，请检查网络或代理后重试。' : e instanceof Error ? e.message : String(e) };

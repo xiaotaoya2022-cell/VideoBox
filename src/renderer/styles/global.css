@@ -171,10 +171,24 @@
 html,
 body,
 #root {
+  width: 100%;
   height: 100%;
   margin: 0;
   padding: 0;
   font-family: var(--sg-font-ui);
+  overflow: hidden;
+}
+
+html {
+  background: var(--sg-bg);
+}
+
+/* AntD <App> 的 .ant-app 容器必须继承满高，否则 .sg-shell 的 100% 高度会按内容撑开并溢出窗口 */
+#root > .ant-app {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
 }
 
 body {
@@ -226,8 +240,8 @@ body {
     0 2px 10px rgba(37, 99, 235, 0.08);
   pointer-events: none;
   opacity: 0;
-  /* 位于页面内容之上、但低于底部 Dock(45) 与顶栏(60)，永不压住全局 chrome */
-  z-index: 20;
+  /* 位于页面内容、底部渐隐层(30)与毛玻璃遮罩(35)之上，但低于 Dock(45) 与顶栏(60)：滚动到 Dock 上方时高亮不会被拦腰截断 */
+  z-index: 38;
   transition:
     transform 170ms cubic-bezier(0.16, 1, 0.3, 1),
     width 150ms cubic-bezier(0.16, 1, 0.3, 1),
@@ -322,8 +336,10 @@ body {
 
 .sg-shell {
   position: relative;
-  height: 100vh;
-  width: 100vw;
+  height: 100%;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -438,8 +454,12 @@ body {
   min-width: 0;
   justify-self: end;
 }
+.sg-topbar-actions > * {
+  flex: none;
+}
 
 .sg-topbar .sg-pill-btn {
+  flex: none;
   height: 28px;
   padding: 0 10px;
   border-radius: 8px;
@@ -687,7 +707,7 @@ html[data-vb-island-expanded='true'] .ant-message {
 }
 
 @media (max-width: 1020px) {
-  .sg-topbar .sg-pill-btn span:not(.vb-mono) {
+  .sg-topbar .sg-pill-btn > span:not(.vb-ic):not(.vb-mono) {
     display: none;
   }
 }
@@ -1606,8 +1626,8 @@ body.sg-subtabs-holding {
 
 .sg-container {
   width: 100%;
-  max-width: clamp(1240px, 86vw, 1840px);
-  margin: 0 auto;
+  max-width: none;
+  margin: 0;
   height: 100%;
   min-height: 0;
   display: flex;
@@ -1635,7 +1655,7 @@ body.sg-subtabs-holding {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding-bottom: 104px;
+  padding-bottom: 144px;
 }
 .sg-panel > * {
   flex: none;
@@ -2353,11 +2373,36 @@ textarea.ant-input.sg-well-input:focus,
 .ant-input,
 .ant-input-affix-wrapper,
 .ant-input-number,
+.ant-input-number-affix-wrapper,
 .ant-select-selector {
   background: var(--sg-surface) !important;
   border-color: var(--sg-border) !important;
   border-radius: 10px !important;
   color: var(--sg-text) !important;
+}
+
+/* 单层输入边框原则：affix / showCount / prefix 包装器只允许最外层画边框与聚焦光环，
+   内部真正的 input/textarea/input-number 永远不画第二层边框或蓝色内框。 */
+.ant-input-affix-wrapper .ant-input,
+.ant-input-affix-wrapper .ant-input:hover,
+.ant-input-affix-wrapper .ant-input:focus,
+.ant-input-affix-wrapper .ant-input-focused,
+.ant-input-affix-wrapper textarea.ant-input,
+.ant-input-affix-wrapper textarea.ant-input:hover,
+.ant-input-affix-wrapper textarea.ant-input:focus,
+.ant-input-textarea-affix-wrapper .ant-input,
+.ant-input-textarea-affix-wrapper .ant-input:hover,
+.ant-input-textarea-affix-wrapper .ant-input:focus,
+.ant-input-number-affix-wrapper .ant-input-number,
+.ant-input-number-affix-wrapper .ant-input-number:hover,
+.ant-input-number-affix-wrapper .ant-input-number-focused,
+.ant-input-number .ant-input-number-input,
+.ant-input-number .ant-input-number-input:hover,
+.ant-input-number .ant-input-number-input:focus {
+  border: 0 !important;
+  box-shadow: none !important;
+  outline: none !important;
+  background: transparent !important;
 }
 
 .ant-input::placeholder,
@@ -2368,12 +2413,18 @@ textarea.ant-input.sg-well-input:focus,
 .ant-input:hover,
 .ant-input-affix-wrapper:hover,
 .ant-input-number:hover,
+.ant-input-number-affix-wrapper:hover,
 .ant-select-selector:hover {
   border-color: var(--sg-border-strong) !important;
 }
 
 .ant-input:focus,
 .ant-input-affix-wrapper-focused,
+.ant-input-affix-wrapper:focus-within,
+.ant-input-number-focused,
+.ant-input-number-affix-wrapper-focused,
+.ant-input-number-affix-wrapper:focus-within,
+.ant-input-textarea-affix-wrapper:focus-within,
 .ant-select-focused .ant-select-selector {
   border-color: var(--sg-accent-border) !important;
   box-shadow: 0 0 0 3px var(--sg-accent-soft) !important;
@@ -4040,12 +4091,12 @@ textarea.ant-input.sg-well-input:focus,
   flex: none;
 }
 
-/* ---------- 设置页统一栏宽（参考 Magpie / WinUI Fluent 的居中固定内容列） ---------- */
+/* ---------- 设置页内容铺满父容器（只保留内部内边距与卡片间距，不再额外居中限宽） ---------- */
 .sg-settings-scroll > * {
-  width: min(1120px, 100%);
-  max-width: min(1120px, 100%);
-  margin-left: auto;
-  margin-right: auto;
+  width: 100%;
+  max-width: none;
+  margin-left: 0;
+  margin-right: 0;
   box-sizing: border-box;
 }
 
@@ -4471,3 +4522,258 @@ textarea.ant-input.sg-well-input:focus,
 :is(button, a, [role='button'], .ant-btn):hover .anticon-eye:not(.anticon-spin),
 :is(button, a, [role='button'], .ant-btn):hover .anticon-eye-invisible:not(.anticon-spin) { transform: scale(1.1); }
 :is(button, a, [role='button'], .ant-btn):hover .anticon-plus:not(.anticon-spin) { transform: rotate(90deg) scale(1.06); }
+
+.vb-ic-upload .vb-ic-arrow { transform: translateY(calc(var(--vb-ic-hover, 0) * -2.2px)); }
+.vb-ic-upload .vb-ic-tray { transform: scaleX(calc(1 + var(--vb-ic-hover, 0) * 0.06)); }
+
+/* ---------- 反馈弹窗：诊断包拖放附件区 ---------- */
+.vb-feedback-drop {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 12px 13px;
+  border-radius: 12px;
+  border: 1.5px dashed var(--sg-border);
+  background: var(--sg-well);
+  cursor: pointer;
+  transition: border-color 180ms ease, background-color 180ms ease, box-shadow 220ms ease, transform 220ms var(--vb-spring, cubic-bezier(0.34, 1.56, 0.64, 1));
+  outline: none;
+}
+.vb-feedback-drop:hover,
+.vb-feedback-drop:focus-visible {
+  border-color: var(--sg-accent-border);
+  background: var(--sg-surface);
+  box-shadow: 0 2px 10px rgba(37, 99, 235, 0.07);
+}
+.vb-feedback-drop.is-dragover {
+  border-color: var(--sg-accent);
+  border-style: solid;
+  background: var(--sg-accent-soft);
+  box-shadow: 0 0 0 4px var(--sg-accent-soft), 0 8px 22px rgba(37, 99, 235, 0.14);
+  transform: scale(1.012);
+}
+.vb-feedback-drop.is-dragover .vb-feedback-drop-icon {
+  color: var(--sg-accent);
+  background: var(--sg-surface);
+  --vb-ic-hover: 1;
+}
+.vb-feedback-drop.is-attached {
+  border-style: solid;
+  border-color: rgba(16, 185, 129, 0.5);
+  background: color-mix(in srgb, var(--sg-ok) 8%, var(--sg-surface));
+  box-shadow: 0 2px 12px rgba(16, 185, 129, 0.1);
+}
+.vb-feedback-drop.is-error {
+  border-style: solid;
+  border-color: rgba(220, 38, 38, 0.55);
+  background: color-mix(in srgb, var(--sg-err) 7%, var(--sg-surface));
+  animation: vb-drop-shake 360ms ease;
+}
+@keyframes vb-drop-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-4px); }
+  50% { transform: translateX(4px); }
+  75% { transform: translateX(-2px); }
+}
+.vb-feedback-drop-icon {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--sg-surface);
+  border: 1px solid var(--sg-border-soft);
+  color: var(--sg-text-2);
+  transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease, transform 260ms var(--vb-spring, cubic-bezier(0.34, 1.56, 0.64, 1));
+}
+.vb-feedback-drop.is-attached .vb-feedback-drop-icon {
+  color: var(--sg-ok);
+  border-color: rgba(16, 185, 129, 0.35);
+  background: var(--sg-surface);
+  animation: vb-attached-pop 380ms var(--vb-spring, cubic-bezier(0.34, 1.56, 0.64, 1));
+}
+@keyframes vb-attached-pop {
+  0% { transform: scale(0.78); }
+  60% { transform: scale(1.1); }
+  100% { transform: scale(1); }
+}
+.vb-feedback-drop.is-error .vb-feedback-drop-icon { color: var(--sg-err); }
+.vb-feedback-drop-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.vb-feedback-drop-title { font-size: 12.5px; font-weight: 600; color: var(--sg-text-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vb-feedback-drop-sub { font-size: 11.5px; color: var(--sg-text-2); line-height: 1.5; }
+.vb-feedback-drop.is-attached .vb-feedback-drop-sub { color: var(--sg-text-2); }
+.vb-feedback-drop.is-error .vb-feedback-drop-sub { color: var(--sg-err); }
+.vb-feedback-drop-state {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--sg-surface);
+  border: 1px solid var(--sg-border-soft);
+  color: var(--sg-text-3);
+}
+.vb-feedback-drop.is-attached .vb-feedback-drop-state { color: var(--sg-ok); border-color: rgba(16, 185, 129, 0.35); }
+.vb-feedback-drop.is-dragover .vb-feedback-drop-state { color: var(--sg-accent); border-color: var(--sg-accent-border); }
+.vb-feedback-drop.is-error .vb-feedback-drop-state { color: var(--sg-err); border-color: rgba(220, 38, 38, 0.4); }
+.vb-feedback-drop-remove {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  border: 1px solid var(--sg-border-soft);
+  background: var(--sg-surface);
+  color: var(--sg-text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.vb-feedback-drop-remove:hover { color: var(--sg-err); border-color: rgba(220, 38, 38, 0.4); }
+
+.vb-feedback-modal .ant-modal-body {
+  max-height: min(74vh, 760px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 4px;
+}
+
+/* ---------- v2.2.2 GitHub 身份状态（自动识别 gh CLI / 反馈代理） ---------- */
+.vb-github-auth {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--sg-border, rgba(15, 23, 42, 0.1));
+  background: var(--sg-well, rgba(148, 163, 184, 0.08));
+  transition: background 0.24s ease, border-color 0.24s ease;
+}
+.vb-github-auth.is-ok {
+  border-color: color-mix(in srgb, var(--sg-ok, #16a34a) 32%, transparent);
+  background: color-mix(in srgb, var(--sg-ok, #16a34a) 7%, transparent);
+}
+.vb-github-auth.is-warn {
+  border-color: color-mix(in srgb, #d97706 26%, transparent);
+  background: color-mix(in srgb, #d97706 6%, transparent);
+}
+.vb-github-auth-ico {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--sg-text-2, #64748b) 10%, transparent);
+  color: var(--sg-text-2, #64748b);
+}
+.vb-github-auth.is-ok .vb-github-auth-ico {
+  background: color-mix(in srgb, var(--sg-ok, #16a34a) 14%, transparent);
+  color: var(--sg-ok, #16a34a);
+}
+.vb-github-auth-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.vb-github-auth-title {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--sg-text-1, #0f172a);
+  line-height: 1.4;
+}
+.vb-github-auth-sub {
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--sg-text-2, #64748b);
+}
+.vb-feedback-token-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: -4px;
+}
+.vb-feedback-token-toggle .ant-btn {
+  padding-inline: 2px;
+  height: 24px;
+  font-size: 11.5px;
+  color: var(--sg-text-3, #94a3b8);
+}
+.vb-feedback-token-saved {
+  font-size: 11.5px;
+  color: var(--sg-ok, #16a34a);
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   2.2.3 · 响应式布局精修 & 拖动缩放“残影”治理
+   ========================================================================== */
+
+/* 窗口拖动缩放期间：关闭大面积毛玻璃背板与所有过渡/动画，优先保证原生边框与内容同帧。
+   停手 160ms 后由 App 移除 html.vb-resizing，完整质感自动恢复。 */
+html.vb-resizing .vb-list-cursor {
+  opacity: 0 !important;
+}
+html.vb-resizing *,
+html.vb-resizing *::before,
+html.vb-resizing *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html.vb-resizing .sg-dock {
+  background: var(--sg-surface) !important;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12) !important;
+}
+html.vb-resizing .sg-dock-scrim {
+  background: linear-gradient(
+    to top,
+    var(--sg-bg) 0%,
+    color-mix(in srgb, var(--sg-bg) 82%, transparent) 48%,
+    transparent 100%
+  ) !important;
+  -webkit-mask-image: none !important;
+  mask-image: none !important;
+}
+html.vb-resizing *,
+html.vb-resizing *::before,
+html.vb-resizing *::after {
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+  animation-duration: 0.001ms !important;
+  animation-delay: 0s !important;
+  scroll-behavior: auto !important;
+}
+
+/* 顶栏窄宽度自适应：窗口控制与命令面板始终完整可见，低优先级入口让位，不压缩图标 */
+@media (max-width: 1120px) {
+  .sg-topbar {
+    gap: 6px;
+    padding-left: 12px;
+  }
+  .sg-topbar .sg-topbar-opt {
+    display: none !important;
+  }
+  .sg-topbar-actions [data-testid='btn-cmd-palette'] .vb-mono {
+    display: none !important;
+  }
+  .sg-window-controls {
+    margin-right: 4px;
+    padding-left: 6px;
+    gap: 4px;
+  }
+  .sg-island-anchor.expanded {
+    width: min(420px, calc(100vw - 260px));
+    margin-left: 0;
+    margin-right: 0;
+  }
+  .sg-island.expanded {
+    width: 100%;
+  }
+}

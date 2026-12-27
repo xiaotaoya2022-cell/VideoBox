@@ -508,6 +508,7 @@ export const IPC = {
   appCreateDiagnosticBundle: 'app:createDiagnosticBundle',
   appIssueTemplate: 'app:issueTemplate',
   appOpenIssuePage: 'app:openIssuePage',
+  appGithubAuthStatus: 'app:githubAuthStatus',
   appSubmitIssue: 'app:submitIssue',
   appChangelog: 'app:changelog',
   appOpenReleaseAsset: 'app:openReleaseAsset',
@@ -691,6 +692,14 @@ export interface IssueTemplateResult {
   url?: string;
   title?: string;
   body?: string;
+  error?: string;
+}
+
+export interface GithubAuthStatus {
+  authenticated: boolean;
+  source: 'settings' | 'gh-cli' | 'env' | 'none';
+  login?: string;
+  detail?: string;
   error?: string;
 }
 

@@ -69,6 +69,7 @@ import {
   createDiagnosticBundle,
   buildIssueTemplate,
   getChangelog,
+  getGithubAuthStatus,
   openExternalSafe,
   openIssuePageOnGithub,
   submitIssueToGithub
@@ -1508,6 +1509,10 @@ function registerAssetPrivacyIpc(): void {
       })
       .parse(payload ?? {});
     return submitIssueToGithub(req);
+  });
+  ipcMain.handle(IPC.appGithubAuthStatus, (_e, payload: unknown) => {
+    const force = Boolean((payload as { force?: boolean } | undefined)?.force);
+    return getGithubAuthStatus(force);
   });
   ipcMain.handle(IPC.appChangelog, () => getChangelog());
   ipcMain.handle(IPC.appOpenReleaseAsset, async (_e, payload: unknown) => {

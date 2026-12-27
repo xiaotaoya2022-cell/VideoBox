@@ -1,0 +1,6 @@
+name = "videobox-feedback"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+# 部署前用 `wrangler secret put GITHUB_TOKEN` 写入仅授权本仓库 Issues: Read and write 的 fine-grained PAT。
+# 可选 `wrangler secret put FEEDBACK_SECRET` 并在客户端构建环境中配置同名 X-VideoBox-Secret。

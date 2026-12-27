@@ -679,7 +679,7 @@ export default function AvToolsSpace() {
 
       {/* ================= TAB 2: 音视频合并 ================= */}
       {tab === 'mux' && (
-        <div className="sg-glass" style={{ maxWidth: 'min(1080px, 100%)', margin: '0 auto', padding: 24, display: 'flex', flexDirection: 'column', gap: 16, flex: '1 1 0', minHeight: 0, overflowY: 'auto' }}>
+        <div className="sg-glass" style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 16, flex: '1 1 0', minHeight: 0, overflowY: 'auto' }}>
           <div>
             <span className="sg-badge-accent">AUDIO + VIDEO</span>
             <h2 style={{ margin: '8px 0 4px', fontSize: 20 }}>音视频合并</h2>
@@ -733,7 +733,7 @@ export default function AvToolsSpace() {
 
       {/* ================= TAB 3: 音频图片合并 ================= */}
       {tab === 'audioImage' && (
-        <div className="sg-glass" style={{ maxWidth: 'min(1080px, 100%)', margin: '0 auto', padding: 24, display: 'flex', flexDirection: 'column', gap: 16, flex: '1 1 0', minHeight: 0, overflowY: 'auto' }}>
+        <div className="sg-glass" style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 16, flex: '1 1 0', minHeight: 0, overflowY: 'auto' }}>
           <div>
             <span className="sg-badge-accent">AUDIO + IMAGE</span>
             <h2 style={{ margin: '8px 0 4px', fontSize: 20 }}>音频图片合并</h2>
@@ -814,7 +814,7 @@ export default function AvToolsSpace() {
 
       {/* ================= TAB 4 & 5: AI 视频去文字 / AI 视频擦除 ================= */}
       {(tab === 'detext' || tab === 'erase') && (
-        <div className="sg-glass" style={{ maxWidth: 'min(1240px, 100%)', margin: '0 auto', padding: 22, display: 'flex', flexDirection: 'column', gap: 16, flex: '1 1 0', minHeight: 0, overflowY: 'auto' }}>
+        <div className="sg-glass" style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 16, flex: '1 1 0', minHeight: 0, overflowY: 'auto' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
             <div>
               <span className="sg-badge-ai">{tab === 'detext' ? 'AI 视频去文字' : 'AI 视频擦除'}</span>

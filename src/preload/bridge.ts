@@ -1,7 +1,48 @@
 /**
  * contextBridge 白名单 API（严禁透传 Node 能力）。
  */
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
+
+// Electron 32+ 移除了 File.path：在 preload 世界直接捕获拖放/选择文件的真实路径，
+// 供渲染层以文件名+大小+修改时间回查（contextBridge 传递 File 时部分 Chromium 构建会丢失 native path）。
+const droppedFilePaths = new Map<string, string>();
+const fileKeyOf = (f: File): string => `${f.name}|${f.size}|${f.lastModified}`;
+const cacheFilePaths = (files: FileList | null | undefined): void => {
+  if (!files) return;
+  for (let i = 0; i < files.length; i += 1) {
+    try {
+      const p = webUtils.getPathForFile(files[i]);
+      if (p) droppedFilePaths.set(fileKeyOf(files[i]), p);
+    } catch {
+      // ignore
+    }
+  }
+};
+if (typeof window !== 'undefined') {
+  window.addEventListener(
+    'drop',
+    (e) => {
+      try {
+        cacheFilePaths((e as DragEvent).dataTransfer?.files);
+      } catch {
+        // ignore
+      }
+    },
+    true
+  );
+  window.addEventListener(
+    'change',
+    (e) => {
+      try {
+        const el = e.target as HTMLInputElement | null;
+        if (el && el.type === 'file') cacheFilePaths(el.files);
+      } catch {
+        // ignore
+      }
+    },
+    true
+  );
+}
 import type {
   AiMediaKind,
   AiMediaTaskRow,
@@ -30,6 +71,7 @@ import type {
   PrivacyClearResult,
   DiagnosticBundleResult,
   IssueSubmitResult,
+  GithubAuthStatus,
   EnvRepairResult,
   IssueTemplateResult,
   ChangelogEntry,
@@ -101,6 +143,8 @@ export interface VideoBoxApi {
   onNetworkProbeProgress(cb: (progress: NetworkProbeProgress) => void): () => void;
   openPath(p: string): Promise<{ ok: boolean; error?: string }>;
   showInFolder(p: string): Promise<{ ok: boolean; error?: string }>;
+  /** 获取拖入/选择文件的真实本地绝对路径（Electron 32+ 移除了 File.path，需经 webUtils） */
+  getPathForFile(file: File): string;
   openExternal(url: string): Promise<{ ok: boolean; error?: string }>;
   editCommand(command: EditCommand): Promise<boolean>;
   assetList(): Promise<AssetListResult>;
@@ -117,6 +161,7 @@ export interface VideoBoxApi {
   issueTemplate(payload?: { title?: string; description?: string; page?: string; error?: string; parseUrl?: string }): Promise<IssueTemplateResult>;
   openIssuePage(payload: { title?: string; body?: string; description?: string }): Promise<{ ok: boolean; error?: string }>;
   submitIssue(payload: { title?: string; body?: string; description?: string }): Promise<IssueSubmitResult>;
+  githubAuthStatus(force?: boolean): Promise<GithubAuthStatus>;
   appChangelog(): Promise<ChangelogEntry[]>;
   openReleaseAsset(url: string): Promise<{ ok: boolean; error?: string }>;
   onTaskUpdate(cb: (row: DownloadTaskRow) => void): () => void;
@@ -285,6 +330,19 @@ const api: VideoBoxApi = {
   },
   openPath: (p) => ipcRenderer.invoke('app:openPath', { p }),
   showInFolder: (p) => ipcRenderer.invoke('app:showInFolder', { p }),
+  getPathForFile: (file) => {
+    try {
+      const direct = webUtils.getPathForFile(file);
+      if (direct) return direct;
+    } catch {
+      // ignore
+    }
+    try {
+      return droppedFilePaths.get(fileKeyOf(file)) || '';
+    } catch {
+      return '';
+    }
+  },
   openExternal: (url) => ipcRenderer.invoke('app:openExternal', { url }),
   editCommand: (command) => ipcRenderer.invoke('app:editCommand', { command }),
   onTaskUpdate: (cb) => {
@@ -408,6 +466,7 @@ const api: VideoBoxApi = {
   issueTemplate: (payload) => ipcRenderer.invoke('app:issueTemplate', payload ?? {}),
   openIssuePage: (payload) => ipcRenderer.invoke('app:openIssuePage', payload ?? {}),
   submitIssue: (payload) => ipcRenderer.invoke('app:submitIssue', payload ?? {}),
+  githubAuthStatus: (force) => ipcRenderer.invoke('app:githubAuthStatus', { force: Boolean(force) }),
   appChangelog: () => ipcRenderer.invoke('app:changelog'),
   openReleaseAsset: (url) => ipcRenderer.invoke('app:openReleaseAsset', { url })
 };

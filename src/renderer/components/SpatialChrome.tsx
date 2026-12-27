@@ -141,7 +141,7 @@ export function SpatialTopBar({ onOpenCmd }: { onOpenCmd: () => void }) {
       <div className="sg-brand" onClick={() => navigate('home')}>
         <img src={logoUrl} alt="VideoBox" className="sg-brand-logo" />
         <span className="sg-brand-name">VideoBox</span>
-        <span className="sg-version-pill vb-num">v2.2.1</span>
+        <span className="sg-version-pill vb-num">v2.2.3</span>
         <span className="sg-account-badge">
           <span className="sg-account-dot" />
           {t('本地 · 无账户', 'Local · No account')}
@@ -372,26 +372,33 @@ export function SpatialTopBar({ onOpenCmd }: { onOpenCmd: () => void }) {
       {/* Right Utility Controls */}
       <div className="sg-topbar-actions">
         <Tooltip title={t('打开内置嗅探与采集浏览器', 'Built-in Capture Browser')}>
-          <button className="sg-pill-btn" onClick={() => void launchBrowser()} data-testid="btn-capture-browser">
+          <button className="sg-pill-btn sg-topbar-opt" onClick={() => void launchBrowser()} data-testid="btn-capture-browser">
             <VbIcon name="compass" />
             <span>{t('浏览器', 'Browser')}</span>
           </button>
         </Tooltip>
 
-        <button className="sg-pill-btn" onClick={onOpenCmd} data-testid="btn-cmd-palette">
-          <VbIcon name="search" />
-          <span className="vb-mono">⌘K</span>
-        </button>
+        <Tooltip title={t('命令面板 (Ctrl/⌘ K)', 'Command Palette (Ctrl/⌘ K)')}>
+          <button
+            className="sg-pill-btn"
+            onClick={onOpenCmd}
+            data-testid="btn-cmd-palette"
+            aria-label={t('命令面板', 'Command Palette')}
+          >
+            <VbIcon name="search" />
+            <span className="vb-mono">⌘K</span>
+          </button>
+        </Tooltip>
 
         <Tooltip title={t('打开输出目录', 'Open Output Folder')}>
-          <button className="sg-pill-btn" onClick={openDir} style={{ padding: '5px 9px' }}>
+          <button className="sg-pill-btn sg-topbar-opt" onClick={openDir} style={{ padding: '5px 9px' }}>
             <VbIcon name="folderOpen" />
           </button>
         </Tooltip>
 
         <Tooltip title={t('切换语言 (中/EN)', 'Switch Language')}>
           <button
-            className="sg-pill-btn vb-mono"
+            className="sg-pill-btn sg-topbar-opt vb-mono"
             onClick={() => setLang(lang === 'zh-CN' ? 'en-US' : 'zh-CN')}
             style={{ padding: '5px 9px' }}
           >

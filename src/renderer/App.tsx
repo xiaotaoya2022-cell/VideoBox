@@ -28,6 +28,27 @@ export default function App() {
   const { space, navigate } = useAppStore();
   const [cmdOpen, setCmdOpen] = useState(false);
 
+  // 窗口拖动缩放期间进入轻量绘制态：禁用毛玻璃、过渡与动画，避免 frameless 窗口在连续 resize 时
+  // 因模糊重算/布局过渡滞后于原生边框而产生旧帧残影；停止拖动约 160ms 后自动恢复完整质感。
+  useEffect(() => {
+    let timer: number | undefined;
+    const root = document.documentElement;
+    const onResize = (): void => {
+      root.classList.add('vb-resizing');
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        root.classList.remove('vb-resizing');
+        timer = undefined;
+      }, 160);
+    };
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => {
+      window.removeEventListener('resize', onResize);
+      if (timer) window.clearTimeout(timer);
+      root.classList.remove('vb-resizing');
+    };
+  }, []);
+
   // 系统托盘快捷入口：主进程发送空间切换指令后直接跳转
   useEffect(() => {
     if (!window.videobox.onTrayNavigate) return;

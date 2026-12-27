@@ -8,7 +8,7 @@
  * 6. 菜单与外观：自定义底部悬浮 Dock 显隐与排序（持久化 SQLite）+ 暗/亮主题 + 中/英语言
  * 7. 关于与诊断：版本信息 + 依赖全检 + 一键导出本地脱敏诊断日志
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type DragEvent as ReactDragEvent } from 'react';
 import {
   Alert,
   App as AntApp,
@@ -64,6 +64,7 @@ import {
   type ProxyMode,
   type ShortcutConfig,
   type ChangelogEntry,
+  type GithubAuthStatus,
   type PrivacyReport
 } from '../../shared/types';
 import { DEFAULT_DOCK_CONFIG, useAppStore } from '../theme';
@@ -178,9 +179,16 @@ export default function SettingsSpace() {
   const [feedbackBody, setFeedbackBody] = useState('');
   const [feedbackBodyTouched, setFeedbackBodyTouched] = useState(false);
   const [feedbackOpenUrl, setFeedbackOpenUrl] = useState('');
-  const [feedbackResult, setFeedbackResult] = useState<{ url?: string; number?: number } | null>(null);
+  const [feedbackResult, setFeedbackResult] = useState<{ url?: string; number?: number; attachmentName?: string; attachmentPath?: string } | null>(null);
+  const [feedbackAttachment, setFeedbackAttachment] = useState<{ name: string; size: number; path: string } | null>(null);
+  const [feedbackAttachmentError, setFeedbackAttachmentError] = useState('');
+  const [feedbackDropActive, setFeedbackDropActive] = useState(false);
+  const feedbackFileInputRef = useRef<HTMLInputElement>(null);
   const [feedbackTokenInput, setFeedbackTokenInput] = useState('');
   const [feedbackTokenSaving, setFeedbackTokenSaving] = useState(false);
+  const [githubAuth, setGithubAuth] = useState<GithubAuthStatus | null>(null);
+  const [githubAuthChecking, setGithubAuthChecking] = useState(false);
+  const [showTokenSetup, setShowTokenSetup] = useState(false);
   // 更新日志折叠
   const [changelogOpen, setChangelogOpen] = useState<Record<string, boolean>>({});
   const [changelogMoreItems, setChangelogMoreItems] = useState<Record<string, boolean>>({});
@@ -243,6 +251,21 @@ export default function SettingsSpace() {
       clearTimeout(timer);
     };
   }, [feedbackOpen, feedbackTitle, feedbackDesc, feedbackBodyTouched]);
+
+  // 反馈弹窗打开时拦截全局拖放：避免把 .zip 拖到弹窗外被 Chromium 当成导航打开，同时给松手落点做兜底
+  useEffect(() => {
+    if (!feedbackOpen) return;
+    const prevent = (e: DragEvent): void => {
+      e.preventDefault();
+    };
+    window.addEventListener('dragover', prevent);
+    window.addEventListener('drop', prevent);
+    return () => {
+      window.removeEventListener('dragover', prevent);
+      window.removeEventListener('drop', prevent);
+      setFeedbackDropActive(false);
+    };
+  }, [feedbackOpen]);
 
   useEffect(() => {
     if (settings) setDraft(structuredClone(settings));
@@ -420,6 +443,25 @@ export default function SettingsSpace() {
   };
 
   // ---------- GitHub Issue 反馈弹窗 ----------
+  const refreshGithubAuth = async (force = false): Promise<GithubAuthStatus | null> => {
+    setGithubAuthChecking(true);
+    try {
+      const s = await window.videobox.githubAuthStatus(force);
+      setGithubAuth(s);
+      return s;
+    } catch (e) {
+      const failed: GithubAuthStatus = {
+        authenticated: false,
+        source: 'none',
+        error: e instanceof Error ? e.message : String(e)
+      };
+      setGithubAuth(failed);
+      return failed;
+    } finally {
+      setGithubAuthChecking(false);
+    }
+  };
+
   const openFeedbackModal = async (): Promise<void> => {
     setFeedbackOpen(true);
     setFeedbackResult(null);
@@ -428,6 +470,12 @@ export default function SettingsSpace() {
     setFeedbackBody('');
     setFeedbackOpenUrl('');
     setFeedbackBodyTouched(false);
+    setFeedbackAttachment(null);
+    setFeedbackAttachmentError('');
+    setFeedbackDropActive(false);
+    setShowTokenSetup(false);
+    setGithubAuth(null);
+    void refreshGithubAuth(true);
     try {
       const r = await window.videobox.issueTemplate({ page: 'settings-about' });
       if (r.ok) {
@@ -438,6 +486,50 @@ export default function SettingsSpace() {
     } catch {
       // 用户仍可手写标题与正文
     }
+  };
+
+  const fmtFeedbackFileSize = (n: number): string =>
+    n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
+
+  // 接收拖入 / 选择的诊断包：校验 + 明确的内联与 Toast 视觉反馈
+  const acceptFeedbackFile = (file: File | null): void => {
+    setFeedbackDropActive(false);
+    if (!file) return;
+    const ext = file.name.split('.').pop()?.toLowerCase() || '';
+    if (ext !== 'zip') {
+      setFeedbackAttachment(null);
+      const reason = `仅支持脱敏诊断包 .zip（收到的是 ${ext ? `.${ext}` : '未知类型'}：${file.name}）`;
+      setFeedbackAttachmentError(reason);
+      message.error(reason, 3);
+      return;
+    }
+    if (file.size > 150 * 1024 * 1024) {
+      setFeedbackAttachment(null);
+      const reason = `文件过大（${fmtFeedbackFileSize(file.size)}），诊断包上限 150 MB`;
+      setFeedbackAttachmentError(reason);
+      message.error(reason, 3);
+      return;
+    }
+    let absPath = '';
+    try {
+      absPath =
+        window.videobox.getPathForFile?.(file) ||
+        (file as File & { path?: string }).path ||
+        '';
+    } catch {
+      absPath = '';
+    }
+    setFeedbackAttachmentError('');
+    setFeedbackAttachment({ name: file.name, size: file.size, path: absPath });
+    message.success({ content: `已附加诊断包：${file.name}（${fmtFeedbackFileSize(file.size)}）`, duration: 2.4 });
+  };
+
+  const onFeedbackDrop = (e: ReactDragEvent<HTMLDivElement>): void => {
+    e.preventDefault();
+    e.stopPropagation();
+    setFeedbackDropActive(false);
+    const file = e.dataTransfer?.files?.[0] ?? null;
+    if (file) acceptFeedbackFile(file);
   };
 
   const saveFeedbackToken = async (clear = false): Promise<void> => {
@@ -453,6 +545,7 @@ export default function SettingsSpace() {
       if (draft) setDraft({ ...draft, githubFeedbackToken: val });
       setFeedbackTokenInput('');
       message.success(clear ? '已清除 GitHub Feedback Token' : 'GitHub Token 已加密保存（仅本机可用）');
+      void refreshGithubAuth(true);
     } catch (e) {
       message.error(`保存 Token 失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {
@@ -465,6 +558,13 @@ export default function SettingsSpace() {
     if (!r.ok) {
       void copyText(feedbackBody);
       message.warning(`系统浏览器打开失败（${r.error || '未知原因'}），已复制正文，可手动前往 GitHub 新建 Issue 粘贴`);
+    } else if (feedbackAttachment) {
+      message.success(
+        `已打开 GitHub 新建页：请把诊断包「${feedbackAttachment.name}」拖入 Issue 正文框${
+          feedbackAttachment.path ? '（可点附件区「定位文件」打开所在文件夹）' : ''
+        }`,
+        5
+      );
     } else {
       message.success('已在浏览器打开 GitHub 新建 Issue 页面');
     }
@@ -475,15 +575,34 @@ export default function SettingsSpace() {
       message.warning('请填写问题标题');
       return;
     }
-    if (!settings?.githubFeedbackToken?.trim()) {
-      message.warning('尚未配置 GitHub Token：可直接「打开 GitHub 预填页」提交，或在下方粘贴 Token 后直接提交');
+    let auth = githubAuth;
+    if (!auth?.authenticated) {
+      auth = await refreshGithubAuth(true);
+    }
+    if (!auth?.authenticated) {
+      setShowTokenSetup(true);
+      message.warning(
+        auth?.error
+          ? `无法直接提交：${auth.error}。请检查本机 GitHub CLI 登录，或展开手动 Token 设置，也可使用「打开 GitHub 预填页」。`
+          : '未检测到可用的 GitHub 身份：请展开手动 Token 设置，或使用「打开 GitHub 预填页」。',
+        5
+      );
       return;
     }
     setFeedbackBusy(true);
     try {
-      const r = await window.videobox.submitIssue({ title: feedbackTitle, body: feedbackBody });
+      const attached = feedbackAttachment;
+      const bodyForSubmit = attached
+        ? `${feedbackBody}\n\n### 诊断包附件\n> 已在本机附加：\`${attached.name}\`（${fmtFeedbackFileSize(attached.size)}）。GitHub REST API 不支持上传二进制附件，由提交者在 Issue 创建后手动拖入评论区。`
+        : feedbackBody;
+      const r = await window.videobox.submitIssue({ title: feedbackTitle, body: bodyForSubmit });
       if (r.ok) {
-        setFeedbackResult({ url: r.url, number: r.number });
+        setFeedbackResult({
+          url: r.url,
+          number: r.number,
+          attachmentName: attached?.name,
+          attachmentPath: attached?.path
+        });
         message.success(`已直接提交到 GitHub${r.number ? ` #${r.number}` : ''}`, 4);
       } else {
         message.error(r.error || '提交失败', 6);
@@ -534,7 +653,7 @@ export default function SettingsSpace() {
       <div className="sg-panel sg-panel--scroll sg-settings-scroll">
       {/* ================= TAB 1: 下载与命名 ================= */}
       {tab === 'download' && (
-        <div style={{ maxWidth: 'min(1120px, 100%)', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div className="sg-glass" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
@@ -1226,7 +1345,7 @@ export default function SettingsSpace() {
 
       {/* ================= TAB 5: Cookie 与浏览器扩展 ================= */}
       {tab === 'cookies' && (
-        <div className="sg-glass" style={{ maxWidth: 'min(1120px, 100%)', margin: '0 auto', padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="sg-glass" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
             <div>
               <div style={{ fontWeight: 650, fontSize: 15 }}>站点 Cookie 与浏览器嗅探桥</div>
@@ -1292,7 +1411,7 @@ export default function SettingsSpace() {
 
       {/* ================= TAB 6: 菜单与外观设置 ================= */}
       {tab === 'menu' && (
-        <div className="sg-glass" style={{ maxWidth: 'min(1120px, 100%)', margin: '0 auto', padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div className="sg-glass" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
             <div>
               <div style={{ fontWeight: 650, fontSize: 15 }}>底部悬浮 Dock 菜单自定义</div>
@@ -1434,7 +1553,7 @@ export default function SettingsSpace() {
 
       {/* ================= TAB: 快捷键 ================= */}
       {tab === 'shortcuts' && draft && (
-        <div style={{ maxWidth: 'min(1120px, 100%)', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div className="sg-glass" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
               <div>
@@ -1523,7 +1642,7 @@ export default function SettingsSpace() {
       {/* ================= TAB 7: 关于与系统诊断 ================= */}
       {/* ================= TAB: 隐私与安全透明中心 ================= */}
       {tab === 'privacy' && (
-        <div style={{ maxWidth: 'min(1120px, 100%)', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div className="sg-glass" style={{ padding: 20, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
             <div>
               <div style={{ fontWeight: 650, fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -1672,7 +1791,7 @@ export default function SettingsSpace() {
       )}
 
       {tab === 'about' && (
-        <div style={{ maxWidth: 'min(1120px, 100%)', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div className="sg-glass" style={{ padding: 20, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
               <img
@@ -1682,7 +1801,7 @@ export default function SettingsSpace() {
               />
               <div>
                 <div style={{ fontSize: 12, color: 'var(--sg-text-3)' }}>当前版本</div>
-                <div className="vb-mono" style={{ fontSize: 24, fontWeight: 700, marginTop: 2 }}>VideoBox V2.2.1</div>
+                <div className="vb-mono" style={{ fontSize: 24, fontWeight: 700, marginTop: 2 }}>VideoBox V2.2.3</div>
                 <div style={{ fontSize: 12.5, color: 'var(--sg-text-2)', marginTop: 4 }}>
                   开源无广告 · 本地优先 · 桌面多媒体与 AI 创作空间
                 </div>
@@ -2122,6 +2241,7 @@ export default function SettingsSpace() {
         footer={null}
         width={680}
         centered
+        className="vb-feedback-modal"
         data-testid="feedback-modal"
       >
         {feedbackResult?.url ? (
@@ -2133,10 +2253,44 @@ export default function SettingsSpace() {
                   已成功提交到 GitHub{feedbackResult.number ? ` · #${feedbackResult.number}` : ''}
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--sg-text-2)', marginTop: 3 }}>
-                  如有脱敏诊断包，可打开 Issue 后将 zip 拖入评论附件。
+                  {feedbackResult.attachmentName
+                    ? 'Issue 已创建；诊断包附件请按下方提示手动拖入评论区。'
+                    : '如有脱敏诊断包，可打开 Issue 后将 zip 拖入评论附件。'}
                 </div>
               </div>
             </div>
+            {feedbackResult.attachmentName && (
+              <div className="sg-well" style={{ padding: 13, display: 'flex', flexDirection: 'column', gap: 9 }} data-testid="feedback-attachment-pending">
+                <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+                  <VbIcon name="info" size={16} style={{ color: 'var(--sg-accent)', marginTop: 1 }} />
+                  <div style={{ fontSize: 12, lineHeight: 1.65, color: 'var(--sg-text-2)' }}>
+                    <strong style={{ color: 'var(--sg-text-1)' }}>诊断包「{feedbackResult.attachmentName}」尚未上传：</strong>
+                    GitHub REST API 不支持向 Issue 直接附加二进制文件。请点击「查看 Issue」后，把该 zip 拖入评论区；也可以先打开文件所在文件夹再拖出。
+                  </div>
+                </div>
+                {feedbackResult.attachmentPath && (
+                  <Space wrap>
+                    <Button
+                      size="small"
+                      icon={<FolderOpenOutlined />}
+                      onClick={() => void window.videobox.showInFolder(feedbackResult.attachmentPath!)}
+                    >
+                      打开所在文件夹
+                    </Button>
+                    <Button
+                      size="small"
+                      icon={<CopyOutlined />}
+                      onClick={() => {
+                        void copyText(feedbackResult.attachmentPath!);
+                        message.success('已复制诊断包路径');
+                      }}
+                    >
+                      复制路径
+                    </Button>
+                  </Space>
+                )}
+              </div>
+            )}
             <div className="vb-feedback-actions">
               <Button onClick={() => setFeedbackOpen(false)}>关闭</Button>
               <Button
@@ -2151,10 +2305,56 @@ export default function SettingsSpace() {
             </div>
           </div>
         ) : (
-          <div className="vb-feedback-form">
-            <div className="vb-feedback-note">
-              方式一：无需 Token，点击「打开 GitHub 预填页」，浏览器会自动带上标题与正文，登录 GitHub 后点 Create 即可。
-              方式二：在下方保存 GitHub Token，可直接在本应用内提交 Issue（GitHub REST API）。
+          <div
+            className="vb-feedback-form"
+            data-testid="feedback-form"
+            onDragEnter={(e) => {
+              e.preventDefault();
+              setFeedbackDropActive(true);
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'copy';
+              setFeedbackDropActive(true);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFeedbackDropActive(false);
+            }}
+            onDrop={onFeedbackDrop}
+          >
+            <div
+              className={`vb-github-auth ${githubAuth?.authenticated ? 'is-ok' : githubAuth && !githubAuthChecking ? 'is-warn' : ''}`}
+              data-testid="feedback-github-auth"
+            >
+              <span className="vb-github-auth-ico">
+                <VbIcon name={githubAuth?.authenticated ? 'check' : 'info'} size={15} />
+              </span>
+              <div className="vb-github-auth-main">
+                <div className="vb-github-auth-title" data-testid="feedback-github-auth-title">
+                  {githubAuthChecking && !githubAuth
+                    ? '正在检测本机 GitHub 身份…'
+                    : githubAuth?.authenticated
+                      ? `已自动连接 GitHub${githubAuth.login ? ` @${githubAuth.login}` : ''}`
+                      : '无需配置 Token 也能提交反馈'}
+                </div>
+                <div className="vb-github-auth-sub" data-testid="feedback-github-auth-sub">
+                  {githubAuth?.authenticated
+                    ? `${githubAuth.detail || '身份已就绪'} · 点击「直接提交到 GitHub」即创建 Issue`
+                    : githubAuth?.error
+                      ? `${githubAuth.error} · 可重试、改用预填页，或展开下方手动 Token 设置`
+                      : githubAuth?.detail ||
+                        '点击「打开 GitHub 预填页」浏览器会自动带上标题与正文；开发者本机登录过 gh CLI 会自动识别，无需填写 Token'}
+                </div>
+              </div>
+              <Button
+                size="small"
+                type="link"
+                loading={githubAuthChecking}
+                onClick={() => void refreshGithubAuth(true)}
+                data-testid="feedback-github-refresh"
+              >
+                重新检测
+              </Button>
             </div>
             <div>
               <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 5 }}>标题</div>
@@ -2169,7 +2369,7 @@ export default function SettingsSpace() {
             <div>
               <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 5 }}>问题描述（会写入正文「问题描述」）</div>
               <Input.TextArea
-                rows={3}
+                rows={2}
                 value={feedbackDesc}
                 onChange={(e) => setFeedbackDesc(e.target.value)}
                 placeholder="描述期望结果与实际结果、复现步骤；正文如下方预览，可继续手动编辑。"
@@ -2193,7 +2393,7 @@ export default function SettingsSpace() {
               </div>
               <Input.TextArea
                 className="vb-feedback-preview"
-                rows={7}
+                rows={5}
                 value={feedbackBody}
                 onChange={(e) => {
                   setFeedbackBodyTouched(true);
@@ -2202,49 +2402,187 @@ export default function SettingsSpace() {
                 data-testid="feedback-body"
               />
             </div>
-            <div className="vb-feedback-token-row">
-              <span style={{ fontSize: 12, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                <VbIcon name="wrench" size={14} /> GitHub Token
-                <span style={{ fontWeight: 400, color: settings?.githubFeedbackToken ? 'var(--sg-ok)' : 'var(--sg-text-3)' }}>
-                  {settings?.githubFeedbackToken ? '已保存' : '未配置（可选）'}
-                </span>
-              </span>
-              <Input.Password
-                style={{ flex: 1, minWidth: 210 }}
-                value={feedbackTokenInput}
-                onChange={(e) => setFeedbackTokenInput(e.target.value)}
-                placeholder={
-                  settings?.githubFeedbackToken
-                    ? '已加密保存；粘贴新 Token 可覆盖'
-                    : 'ghp_... 或 github_pat_...（public_repo / Issues: Read and write）'
+
+            {/* 诊断包拖放 / 选择附件：拖入实时高亮，松手后给出成功或错误回执 */}
+            <div
+              role="button"
+              tabIndex={0}
+              aria-label="拖入或选择脱敏诊断包 zip"
+              className={`vb-feedback-drop ${feedbackDropActive ? 'is-dragover' : ''} ${
+                feedbackAttachment ? 'is-attached' : ''
+              } ${feedbackAttachmentError ? 'is-error' : ''}`}
+              data-testid="feedback-dropzone"
+              onClick={() => feedbackFileInputRef.current?.click()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  feedbackFileInputRef.current?.click();
                 }
-                autoComplete="off"
-                data-testid="feedback-token"
+              }}
+              onDragEnter={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setFeedbackDropActive(true);
+              }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                e.dataTransfer.dropEffect = 'copy';
+                setFeedbackDropActive(true);
+              }}
+              onDragLeave={(e) => {
+                e.stopPropagation();
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFeedbackDropActive(false);
+              }}
+              onDrop={onFeedbackDrop}
+            >
+              <input
+                ref={feedbackFileInputRef}
+                type="file"
+                accept=".zip,application/zip"
+                style={{ display: 'none' }}
+                data-testid="feedback-file-input"
+                onChange={(e) => {
+                  const f = e.target.files?.[0] ?? null;
+                  acceptFeedbackFile(f);
+                  e.target.value = '';
+                }}
               />
-              <Button size="small" loading={feedbackTokenSaving} onClick={() => void saveFeedbackToken(false)}>
-                保存 Token
-              </Button>
-              {settings?.githubFeedbackToken && (
-                <Button size="small" loading={feedbackTokenSaving} onClick={() => void saveFeedbackToken(true)}>
-                  清除
+              <span className="vb-feedback-drop-icon">
+                <VbIcon
+                  name={feedbackAttachment ? 'check' : feedbackAttachmentError ? 'close' : 'upload'}
+                  size={feedbackAttachment ? 18 : 17}
+                />
+              </span>
+              <div className="vb-feedback-drop-main">
+                <div className="vb-feedback-drop-title" data-testid="feedback-drop-title">
+                  {feedbackAttachment
+                    ? feedbackAttachment.name
+                    : feedbackAttachmentError
+                      ? '附件未添加'
+                      : feedbackDropActive
+                        ? '松开鼠标即可附加诊断包'
+                        : '拖入脱敏诊断包 .zip，或点击选择文件'}
+                </div>
+                <div className="vb-feedback-drop-sub" data-testid="feedback-drop-sub">
+                  {feedbackAttachment
+                    ? `${fmtFeedbackFileSize(feedbackAttachment.size)} · 已附加并校验通过；用「打开 GitHub 预填页」后把该文件拖入 Issue 正文框`
+                    : feedbackAttachmentError
+                      ? `${feedbackAttachmentError} · 点击重新选择 .zip`
+                      : feedbackDropActive
+                        ? '松手后立即校验格式并显示「已附加」回执'
+                        : '支持从资源管理器直接拖入；拖入高亮、成功绿色回执、格式错误红色提示'}
+                </div>
+              </div>
+              {feedbackAttachment?.path && (
+                <Button
+                  size="small"
+                  type="link"
+                  data-testid="feedback-attachment-reveal"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void window.videobox.showInFolder(feedbackAttachment.path);
+                  }}
+                >
+                  定位文件
                 </Button>
               )}
-              <Button
-                size="small"
-                type="link"
-                onClick={() =>
-                  void window.videobox.openExternal(
-                    'https://github.com/settings/tokens/new?scopes=public_repo&description=VideoBox%20Feedback'
-                  )
-                }
-              >
-                创建 Token
-              </Button>
-              <div style={{ width: '100%', fontSize: 11.5, color: 'var(--sg-text-3)', lineHeight: 1.6 }}>
-                Token 仅用作 GitHub API 身份凭证，本机 safeStorage 加密保存，不会写入配置备份与诊断包。建议使用 classic token 勾选
-                public_repo，或 fine-grained token 仅授权本仓库 Issues: Read and write。也可以使用预填页 + 手动提交，无需 Token。
-              </div>
+              <span className="vb-feedback-drop-state" data-testid="feedback-drop-state">
+                {feedbackAttachment ? (
+                  <>
+                    <VbIcon name="check" size={12} /> 已附加
+                  </>
+                ) : feedbackAttachmentError ? (
+                  '需 .zip'
+                ) : feedbackDropActive ? (
+                  '松开附加'
+                ) : (
+                  '.zip'
+                )}
+              </span>
+              {feedbackAttachment && (
+                <button
+                  type="button"
+                  className="vb-feedback-drop-remove"
+                  aria-label="移除附件"
+                  data-testid="feedback-attachment-remove"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setFeedbackAttachment(null);
+                    setFeedbackAttachmentError('');
+                    message.info('已移除诊断包附件');
+                  }}
+                >
+                  <VbIcon name="close" size={12} />
+                </button>
+              )}
             </div>
+
+            <div className="vb-feedback-token-toggle">
+              <Button
+                type="text"
+                size="small"
+                onClick={() => setShowTokenSetup((v) => !v)}
+                data-testid="feedback-token-toggle"
+              >
+                <VbIcon name="wrench" size={13} />{' '}
+                {showTokenSetup
+                  ? '收起手动 Token 设置'
+                  : githubAuth?.authenticated && githubAuth.source !== 'settings'
+                    ? '手动指定 GitHub Token（当前无需，已自动识别）'
+                    : '手动指定 GitHub Token（通常不需要）'}
+              </Button>
+              {githubAuth?.source === 'settings' && (
+                <span className="vb-feedback-token-saved">
+                  已保存手动 Token · 点击可更换或清除
+                </span>
+              )}
+            </div>
+            {showTokenSetup && (
+              <div className="vb-feedback-token-row" data-testid="feedback-token-row">
+                <span style={{ fontSize: 12, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <VbIcon name="wrench" size={14} /> GitHub Token
+                  <span style={{ fontWeight: 400, color: settings?.githubFeedbackToken ? 'var(--sg-ok)' : 'var(--sg-text-3)' }}>
+                    {settings?.githubFeedbackToken ? '已保存' : '未配置（可选）'}
+                  </span>
+                </span>
+                <Input.Password
+                  style={{ flex: 1, minWidth: 210 }}
+                  value={feedbackTokenInput}
+                  onChange={(e) => setFeedbackTokenInput(e.target.value)}
+                  placeholder={
+                    settings?.githubFeedbackToken
+                      ? '已加密保存；粘贴新 Token 可覆盖'
+                      : 'ghp_... 或 github_pat_...（public_repo / Issues: Read and write）'
+                  }
+                  autoComplete="off"
+                  data-testid="feedback-token"
+                />
+                <Button size="small" loading={feedbackTokenSaving} onClick={() => void saveFeedbackToken(false)}>
+                  保存 Token
+                </Button>
+                {settings?.githubFeedbackToken && (
+                  <Button size="small" loading={feedbackTokenSaving} onClick={() => void saveFeedbackToken(true)}>
+                    清除
+                  </Button>
+                )}
+                <Button
+                  size="small"
+                  type="link"
+                  onClick={() =>
+                    void window.videobox.openExternal(
+                      'https://github.com/settings/tokens/new?scopes=public_repo&description=VideoBox%20Feedback'
+                    )
+                  }
+                >
+                  创建 Token
+                </Button>
+                <div style={{ width: '100%', fontSize: 11.5, color: 'var(--sg-text-3)', lineHeight: 1.6 }}>
+                  这是可选的高级配置：普通用户无需手动创建 Token。已登录 GitHub CLI 的开发者会自动复用其登录态；正式发行版推荐由项目维护者部署反馈代理后直接提交。Token
+                  仅用作 GitHub API 身份凭证，本机 safeStorage 加密保存，不会写入配置备份与诊断包。
+                </div>
+              </div>
+            )}
             <div className="vb-feedback-actions">
               <Button onClick={() => setFeedbackOpen(false)}>取消</Button>
               <Button icon={<GithubOutlined />} onClick={() => void openGithubPrefill()} data-testid="feedback-open-web">

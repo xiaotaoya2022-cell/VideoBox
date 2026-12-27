@@ -9,6 +9,7 @@ import type { CSSProperties, ReactNode } from 'react';
 export type VbIconName =
   | 'home'
   | 'download'
+  | 'upload'
   | 'document'
   | 'sparkle'
   | 'captions'
@@ -58,6 +59,15 @@ const PATHS: Record<VbIconName, ReactNode> = {
       <g className="vb-ic-arrow">
         <path d="M12 3.8v11" />
         <path d="m7.8 10.9 4.2 4.2 4.2-4.2" />
+      </g>
+    </>
+  ),
+  upload: (
+    <>
+      <path className="vb-ic-tray" d="M4 15.5v3.1a1.9 1.9 0 0 0 1.9 1.9h12.2a1.9 1.9 0 0 0 1.9-1.9v-3.1" />
+      <g className="vb-ic-arrow">
+        <path d="M12 15V4" />
+        <path d="m7.8 8.2 4.2-4.2 4.2 4.2" />
       </g>
     </>
   ),
