@@ -319,7 +319,7 @@ export default function HomeSpace() {
       </div>
 
       {/* Bento primary row: universal input + runtime overview */}
-      <div className="sg-home-scroll" style={{ paddingBottom: 104 }}>
+      <div className="sg-home-scroll">
       <div className="sg-bento" style={{ marginBottom: 14 }}>
         <div className="sg-glass sg-span-8" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>

@@ -1,7 +1,7 @@
 {
   "name": "videobox",
   "productName": "VideoBox",
-  "version": "2.2.4",
+  "version": "2.2.5",
   "description": "VideoBox 2.0 — 开源本地优先的多平台视频下载、AI 总结问答、字幕编辑与音视频处理桌面工作台",
   "main": "dist/main/index.js",
   "author": "VideoBox Contributors",
@@ -26,7 +26,7 @@
   },
   "dependencies": {
     "@ghostery/adblocker-electron": "^2.20.3",
-    "better-sqlite3": "^11.10.0",
+    "better-sqlite3": "^13.2.0",
     "zod": "^3.24.1"
   },
   "devDependencies": {
@@ -36,8 +36,9 @@
     "@types/react-dom": "^18.3.5",
     "@vitejs/plugin-react": "^4.3.4",
     "antd": "^5.27.6",
-    "electron": "^33.4.11",
-    "electron-builder": "^25.1.8",
+    "electron": "^39.8.10",
+    "electron-builder": "^26.18.0",
+    "node-gyp": "^13.2.0",
     "playwright-core": "^1.65.2",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

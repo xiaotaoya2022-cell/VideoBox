@@ -306,7 +306,7 @@ export default function SubtitleSpace() {
   // ================= VIEW 1: PROJECT LIST =================
   if (!active) {
     return (
-      <div className="sg-container" style={{ paddingBottom: 104 }}>
+      <div className="sg-container">
         <div className="sg-space-head">
           <div>
             <h1 className="sg-title">{t('字幕编辑器 · 工作台', 'Subtitle NLE Studio')}</h1>
@@ -423,7 +423,7 @@ export default function SubtitleSpace() {
 
   // ================= VIEW 2: FULL NLE SPATIAL SUBTITLE STUDIO =================
   return (
-    <div className="sg-container" style={{ paddingBottom: 104 }}>
+    <div className="sg-container">
       {/* Top NLE Toolbar */}
       <div className="sg-space-head" style={{ marginBottom: 12 }}>
         <Space wrap>

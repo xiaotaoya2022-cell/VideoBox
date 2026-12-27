@@ -382,7 +382,7 @@ export default function SummarySpace() {
 
       {/* ================= TAB 1: 创建总结 ================= */}
       {tab === 'create' && (
-        <div className="sg-panel sg-panel--scroll">
+        <div className="sg-panel sg-panel--scroll sg-panel--fill">
           <div className={`sg-beam-wrap sg-hero-input ${submitting ? 'active' : ''}`}>
             <div
               className="sg-beam-inner"
@@ -554,14 +554,15 @@ export default function SummarySpace() {
             </div>
           </div>
 
-          {/* Recent Summaries */}
-          <div className="sg-glass" style={{ padding: 18 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+          {/* Recent Summaries：撑满创建面板剩余高度，仅在窗口过矮时随面板滚动 */}
+          <div className="sg-glass sg-list-card" style={{ padding: 18, flex: '1 1 0', minHeight: 220 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flex: 'none' }}>
               <span style={{ fontWeight: 650 }}>近期总结</span>
               <span style={{ fontSize: 12, color: 'var(--sg-accent)', cursor: 'pointer' }} onClick={() => setTab('list')}>
                 查看全部 »
               </span>
             </div>
+            <div className="sg-list-scroll">
             {summaries.length === 0 ? (
               <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="提交后可在此查看进度，完成后点击即可进入联动阅读器与 AI 对话" />
             ) : (
@@ -589,6 +590,7 @@ export default function SummarySpace() {
                 ))}
               </div>
             )}
+            </div>
           </div>
         </div>
       )}

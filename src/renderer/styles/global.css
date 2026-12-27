@@ -1621,7 +1621,8 @@ body.sg-subtabs-holding {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding: 18px 28px 0;
+  /* 底部统一安全区 88px：Dock 顶边约距底 64px，卡片/侧栏同时对齐到底部安全线，保留 24px 克制间距 */
+  padding: 18px 28px 88px;
 }
 
 .sg-container {
@@ -1655,7 +1656,7 @@ body.sg-subtabs-holding {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding-bottom: 144px;
+  padding-bottom: 0;
 }
 .sg-panel > * {
   flex: none;
@@ -4027,7 +4028,7 @@ textarea.ant-input.sg-well-input:focus,
   left: 0;
   right: 0;
   bottom: 0;
-  height: clamp(96px, 15vh, 136px);
+  height: 88px;
   z-index: 35;
   pointer-events: none;
   background: linear-gradient(
@@ -4720,26 +4721,6 @@ textarea.ant-input.sg-well-input:focus,
    停手 160ms 后由 App 移除 html.vb-resizing，完整质感自动恢复。 */
 html.vb-resizing .vb-list-cursor {
   opacity: 0 !important;
-}
-html.vb-resizing *,
-html.vb-resizing *::before,
-html.vb-resizing *::after {
-  -webkit-backdrop-filter: none !important;
-  backdrop-filter: none !important;
-}
-html.vb-resizing .sg-dock {
-  background: var(--sg-surface) !important;
-  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12) !important;
-}
-html.vb-resizing .sg-dock-scrim {
-  background: linear-gradient(
-    to top,
-    var(--sg-bg) 0%,
-    color-mix(in srgb, var(--sg-bg) 82%, transparent) 48%,
-    transparent 100%
-  ) !important;
-  -webkit-mask-image: none !important;
-  mask-image: none !important;
 }
 html.vb-resizing *,
 html.vb-resizing *::before,

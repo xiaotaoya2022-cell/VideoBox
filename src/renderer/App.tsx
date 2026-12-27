@@ -28,8 +28,8 @@ export default function App() {
   const { space, navigate } = useAppStore();
   const [cmdOpen, setCmdOpen] = useState(false);
 
-  // 窗口拖动缩放期间进入轻量绘制态：禁用毛玻璃、过渡与动画，避免 frameless 窗口在连续 resize 时
-  // 因模糊重算/布局过渡滞后于原生边框而产生旧帧残影；停止拖动约 160ms 后自动恢复完整质感。
+  // 窗口拖动缩放期间禁用布局宽度过渡（例如跨断点时侧栏 220ms 宽度动画）并暂时隐藏列表高亮光标，
+  // 让内部布局在同一帧内紧跟原生窗口边界；旧帧残影的根因由 Electron 39（Chromium 修复）解决。
   useEffect(() => {
     let timer: number | undefined;
     const root = document.documentElement;

@@ -328,7 +328,7 @@ export default function ImageToolsSpace() {
       </div>
 
       {/* Main Workspace */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(12, minmax(0, 1fr))', gap: 16, marginBottom: 16, flex: '1 1 0', minHeight: 0 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(12, minmax(0, 1fr))', gap: 16, marginBottom: 16, flex: '2 1 0', minHeight: 0 }}>
         {/* Left Interactive Canvas / Upload Stage */}
         <div className="sg-glass" style={{ gridColumn: 'span 7', padding: 18, display: 'flex', flexDirection: 'column', gap: 14, minHeight: 0, overflowY: 'auto' }}>
           {engineMode === 'cloud' && !cloudConfigured && tab !== 'local' && tab !== 'translate' && (
@@ -607,7 +607,7 @@ export default function ImageToolsSpace() {
       </div>
 
       {/* Task History */}
-      <div className="sg-glass sg-list-card" style={{ padding: 16, flex: '0 0 clamp(170px, 30%, 320px)', marginBottom: 96 }}>
+      <div className="sg-glass sg-list-card" style={{ padding: 16, flex: '1 1 0', minHeight: 150 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
           <span style={{ fontWeight: 650 }}>任务历史 ({filteredHistory.length})</span>
           <Space>
