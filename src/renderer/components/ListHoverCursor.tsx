@@ -21,11 +21,34 @@ export default function ListHoverCursor(): null {
     let pointer = { x: -1, y: -1 };
     let rafId = 0;
     let scrollTimer: ReturnType<typeof setTimeout> | null = null;
+    let instantReleaseRaf = 0;
     let lastBox = { l: -1, t: -1, w: -1, h: -1, radius: '', clip: '' };
+
+    /**
+     * 让下一次定位“瞬时吸附”到目标行，不走 transform/width/height 过渡：
+     * - 从列表外（上/下边框）首次进入时，若仍从 0×0 或上一行滑动，会看到高亮只长出一角/一条边的“残缺”过程；
+     * - 行被滚动容器裁切（顶部/底部半截）时，clipPath 属于目标行，若盒子还在做位移动画会短暂只显示很薄一条；
+     * 仅在隐藏→显示、或涉及裁切变化时瞬时定位，完整行之间的日常滑动仍保留平滑过渡。
+     */
+    const armInstant = (): void => {
+      cursor.classList.add('vb-list-cursor--instant');
+      if (instantReleaseRaf) cancelAnimationFrame(instantReleaseRaf);
+      instantReleaseRaf = requestAnimationFrame(() => {
+        instantReleaseRaf = requestAnimationFrame(() => {
+          instantReleaseRaf = 0;
+          cursor.classList.remove('vb-list-cursor--instant');
+        });
+      });
+    };
 
     const hide = (): void => {
       activeRow = null;
       lastBox = { l: -1, t: -1, w: -1, h: -1, radius: '', clip: '' };
+      if (instantReleaseRaf) {
+        cancelAnimationFrame(instantReleaseRaf);
+        instantReleaseRaf = 0;
+      }
+      cursor.classList.remove('vb-list-cursor--instant');
       cursor.style.opacity = '0';
     };
 
@@ -146,6 +169,10 @@ export default function ListHoverCursor(): null {
       const clip = clipTop || clipRight || clipBottom || clipLeft
         ? `inset(${clipTop}px ${clipRight}px ${clipBottom}px ${clipLeft}px)`
         : '';
+      const wasVisible = cursor.style.opacity === '1';
+      const prevClip = lastBox.clip;
+      const shouldSnap = !wasVisible || clip !== '' || prevClip !== '';
+      if (shouldSnap) armInstant();
       if (l !== lastBox.l || t !== lastBox.t || w !== lastBox.w || h !== lastBox.h) {
         cursor.style.transform = `translate3d(${l}px, ${t}px, 0)`;
         cursor.style.width = `${w}px`;
@@ -234,6 +261,7 @@ export default function ListHoverCursor(): null {
       window.removeEventListener('blur', onWindowBlur);
       if (scrollTimer) clearTimeout(scrollTimer);
       if (rafId) cancelAnimationFrame(rafId);
+      if (instantReleaseRaf) cancelAnimationFrame(instantReleaseRaf);
       cursor.remove();
     };
   }, []);

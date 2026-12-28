@@ -1,7 +1,7 @@
 {
   "name": "videobox",
   "productName": "VideoBox",
-  "version": "2.2.5",
+  "version": "2.2.6",
   "description": "VideoBox 2.0 — 开源本地优先的多平台视频下载、AI 总结问答、字幕编辑与音视频处理桌面工作台",
   "main": "dist/main/index.js",
   "author": "VideoBox Contributors",
