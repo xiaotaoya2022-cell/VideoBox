@@ -22,7 +22,8 @@ export default function ListHoverCursor(): null {
     let rafId = 0;
     let scrollTimer: ReturnType<typeof setTimeout> | null = null;
     let instantReleaseRaf = 0;
-    let lastBox = { l: -1, t: -1, w: -1, h: -1, radius: '', clip: '' };
+    let lastBox = { l: -1, t: -1, w: -1, h: -1, radius: '', clip: 'none' };
+    cursor.style.clipPath = 'none';
 
     /**
      * 让下一次定位“瞬时吸附”到目标行，不走 transform/width/height 过渡：
@@ -43,12 +44,16 @@ export default function ListHoverCursor(): null {
 
     const hide = (): void => {
       activeRow = null;
-      lastBox = { l: -1, t: -1, w: -1, h: -1, radius: '', clip: '' };
+      lastBox = { l: -1, t: -1, w: -1, h: -1, radius: '', clip: 'none' };
       if (instantReleaseRaf) {
         cancelAnimationFrame(instantReleaseRaf);
         instantReleaseRaf = 0;
       }
       cursor.classList.remove('vb-list-cursor--instant');
+      // 关键：hide 时同时清掉真实 DOM 上的 clip-path 并同步基线。
+      // 若只重置 lastBox 而保留旧 clip-path，下一次进入完整行时计算出的 none 会与基线相同而被跳过更新，
+      // 旧的裁切量就会残留下来，把完整行高亮裁成半截/一条（历史上反复出现的“光标残缺”根因）。
+      cursor.style.clipPath = 'none';
       cursor.style.opacity = '0';
     };
 
@@ -168,10 +173,10 @@ export default function ListHoverCursor(): null {
       const clipLeft = Math.max(0, Number((clipBound.left - rect.left).toFixed(1)));
       const clip = clipTop || clipRight || clipBottom || clipLeft
         ? `inset(${clipTop}px ${clipRight}px ${clipBottom}px ${clipLeft}px)`
-        : '';
+        : 'none';
       const wasVisible = cursor.style.opacity === '1';
       const prevClip = lastBox.clip;
-      const shouldSnap = !wasVisible || clip !== '' || prevClip !== '';
+      const shouldSnap = !wasVisible || clip !== 'none' || prevClip !== 'none';
       if (shouldSnap) armInstant();
       if (l !== lastBox.l || t !== lastBox.t || w !== lastBox.w || h !== lastBox.h) {
         cursor.style.transform = `translate3d(${l}px, ${t}px, 0)`;

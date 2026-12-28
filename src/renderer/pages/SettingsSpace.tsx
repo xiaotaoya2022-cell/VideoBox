@@ -1801,7 +1801,7 @@ export default function SettingsSpace() {
               />
               <div>
                 <div style={{ fontSize: 12, color: 'var(--sg-text-3)' }}>当前版本</div>
-                <div className="vb-mono" style={{ fontSize: 24, fontWeight: 700, marginTop: 2 }}>VideoBox V2.2.6</div>
+                <div className="vb-mono" style={{ fontSize: 24, fontWeight: 700, marginTop: 2 }}>VideoBox V2.2.7</div>
                 <div style={{ fontSize: 12.5, color: 'var(--sg-text-2)', marginTop: 4 }}>
                   开源无广告 · 本地优先 · 桌面多媒体与 AI 创作空间
                 </div>
